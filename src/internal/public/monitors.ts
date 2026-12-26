@@ -1,5 +1,5 @@
 import { v, type Infer } from "convex/values";
-import { defineResourceType } from "jive-abstract-resource-provider";
+import { defineResourceType, OPERATION_DEFAULTS } from "jive-abstract-resource-provider";
 import { monitorId, namespaceId } from "./ids";
 import { logSeverity } from "./logs";
 import { metricAggregation } from "./metrics";
@@ -100,15 +100,15 @@ export const monitorResourceType = defineResourceType({
   id: monitorId,
   createdIn: {
     id: namespaceId,
-    read: ({ namespace }) => namespaceId.ofParts({ namespace }),
-    write: (spec, { parts }) => ({ ...spec, namespace: parts["namespace"]! }),
+    readId: ({ namespace }) => namespaceId.fromParts({ namespace }),
+    write: (spec, { parts }) => ({ ...spec, namespace: parts.namespace }),
   },
   listedIn: {
     id: namespaceId,
-    read: ({ namespace }) => namespaceId.ofParts({ namespace }),
-    write: (parent, { parts }) => ({ ...parent, namespace: parts["namespace"]! }),
+    readId: ({ namespace }) => namespaceId.fromParts({ namespace }),
+    write: (parent, { parts }) => ({ ...parent, namespace: parts.namespace }),
   },
-  idAfter: () => "unchanged",
+  idAfterChanges: () => "unchanged",
   permissions: ["read", "write"],
   requires: {
     create: "write",
@@ -119,6 +119,7 @@ export const monitorResourceType = defineResourceType({
   },
   operations: {
     status: {
+      ...OPERATION_DEFAULTS,
       requires: "read",
       args: {},
       returns: v.object({
@@ -130,6 +131,7 @@ export const monitorResourceType = defineResourceType({
       }),
     },
     mute: {
+      ...OPERATION_DEFAULTS,
       requires: "write",
       args: {
         until: v.number(),
@@ -142,6 +144,7 @@ export const monitorResourceType = defineResourceType({
       }),
     },
     unmute: {
+      ...OPERATION_DEFAULTS,
       requires: "write",
       args: {
         silenceId: v.optional(v.string()),

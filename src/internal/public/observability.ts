@@ -1,4 +1,4 @@
-import { defineResourceProvider, type ProviderComponentApi } from "jive-abstract-resource-provider";
+import { defineResourceProvider, type ComponentName, type ProviderComponentApi } from "jive-abstract-resource-provider";
 import { logResourceType } from "./logs";
 import { metricResourceType } from "./metrics";
 import { monitorResourceType } from "./monitors";
@@ -14,5 +14,5 @@ export const observability = defineResourceProvider({
 });
 
 /** The Convex component API every observability connector implements and is validated against. */
-export type ObservabilityComponentApi<Name extends string | undefined = string | undefined> =
+export type ObservabilityComponentApi<Name extends ComponentName = ComponentName> =
   ProviderComponentApi<typeof observability, Name>;

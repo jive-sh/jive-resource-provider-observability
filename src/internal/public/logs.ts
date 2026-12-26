@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
-import { defineResourceType } from "jive-abstract-resource-provider";
+import { Option } from "effect";
+import { defineResourceType, OPERATION_DEFAULTS } from "jive-abstract-resource-provider";
 import { logStreamId, namespaceId } from "./ids";
 
 export const logSeverity = v.union(
@@ -46,15 +47,15 @@ export const logResourceType = defineResourceType({
   // Log streams are created implicitly on ingest, so `create` is refused at the gate.
   createdIn: {
     id: namespaceId,
-    read: () => null,
+    readId: () => Option.none(),
     write: (spec) => spec,
   },
   listedIn: {
     id: namespaceId,
-    read: ({ namespace }) => namespaceId.ofParts({ namespace }),
-    write: (parent, { parts }) => ({ ...parent, namespace: parts["namespace"]! }),
+    readId: ({ namespace }) => namespaceId.fromParts({ namespace }),
+    write: (parent, { parts }) => ({ ...parent, namespace: parts.namespace }),
   },
-  idAfter: () => "unchanged",
+  idAfterChanges: () => "unchanged",
   permissions: ["read", "ingest"],
   requires: {
     create: "ingest",
@@ -65,6 +66,7 @@ export const logResourceType = defineResourceType({
   },
   operations: {
     ingest: {
+      ...OPERATION_DEFAULTS,
       requires: "ingest",
       args: {
         entries: v.array(logIngestEntry),
@@ -75,6 +77,7 @@ export const logResourceType = defineResourceType({
       }),
     },
     query: {
+      ...OPERATION_DEFAULTS,
       requires: "read",
       args: {
         from: v.number(),

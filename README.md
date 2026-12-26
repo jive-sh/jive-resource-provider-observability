@@ -24,14 +24,14 @@ All IDs are case-sensitive (`ignoresCase: false`) and use `namespace` as their r
 
 ### Resource semantics
 
-- **Metrics (`metric`)**: Created implicitly on ingest (`createdIn.read` returns `null`, refusing explicit `create` at
-  the gate). `ingest` appends samples to a single metric ID; `ingestBatch` sets `authorizeAt: "createdIn"` to authorize
+- **Metrics (`metric`)**: Created implicitly on ingest (`createdIn.readId` answers none, refusing explicit `create` at
+  the gate). `ingest` appends samples to a single metric ID; `ingestBatch` sets `authorizeOn: "createdIn"` to authorize
   multi-metric ingestion against `namespaceId`; `query` returns aggregated time-series points (`avg`, `sum`, `min`,
   `max`, `count`, `p95`, `p99`).
 - **Monitors (`monitor`)**: Full CRUD lifecycle scoped by `namespaceId` (`createdIn` and `listedIn`) with a
   discriminated `monitorQuery` union (`metric`, `log`, or provider-native `raw` expressions), threshold/operator/window
   settings, and `status`, `mute`, and `unmute` operations.
-- **Logs (`log`)**: Created implicitly on ingest (`createdIn.read` returns `null`). `ingest` appends structured entries
+- **Logs (`log`)**: Created implicitly on ingest (`createdIn.readId` answers none). `ingest` appends structured entries
   (`debug`, `info`, `warn`, `error`, `fatal`) to a log stream; `query` searches and paginates entries with a cursor.
 
 ## Usage

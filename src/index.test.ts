@@ -1,17 +1,22 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, expectTypeOf, test } from "bun:test";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { Result, Schema } from "effect";
+import type { Infer } from "convex/values";
+import { Option, Result, Schema } from "effect";
 import {
   extractResourceProviderManifest,
   isSafeId,
   ResourceProviderManifestSchema,
   validateResourceProvider,
+  type OperationDefinition,
 } from "jive-abstract-resource-provider";
 import * as providerModule from "./index";
 import {
   logStreamId,
+  logIngestEntry,
   metricId,
   monitorId,
+  monitorResource,
+  monitorSpec,
   namespaceId,
   observability,
   type LogEntry,
@@ -35,10 +40,11 @@ import {
   type ObservabilityComponentApi,
 } from "./index";
 
-type AssertEqual<Actual, Expected> =
-  (<T>() => T extends Actual ? 1 : 2) extends (<T>() => T extends Expected ? 1 : 2) ? true : false;
+/** What a listing under a parent is decided on. */
+const placeListed = <Place extends object>(listed: Place | "everything"): Place =>
+  listed === "everything" ? expect.unreachable("the type is listed under a parent") : listed;
 
-const assertType = <Check extends true>(_proof?: Check): void => {};
+const prod = { id: "prod", reach: "prod", parts: { namespace: "prod" } };
 
 const UNSAFE_SINGLE_SEGMENTS = [
   { label: "empty string", value: "" },
@@ -65,14 +71,10 @@ describe("namespaceId", () => {
     { label: "hyphens and underscores", raw: "prod_us-east-1" },
     { label: "maximum length (63 chars)", raw: `a${"b".repeat(62)}` },
   ])("parses and round-trips $label", ({ raw }) => {
-    const parsed = namespaceId.parse(raw);
-    expect(parsed).not.toBeNull();
-    expect(parsed!.id).toBe(raw);
-    expect(parsed!.reach).toBe(raw);
-    expect(parsed!.parts).toEqual({ namespace: raw });
-    expect(isSafeId(parsed!)).toBe(true);
-    expect(namespaceId.ofParts(parsed!.parts)).toEqual(parsed);
-    expect(namespaceId.parse(namespaceId.ofParts(parsed!.parts)!.id)).toEqual(parsed);
+    const parsed = { id: raw, reach: raw, parts: { namespace: raw } };
+    expect(namespaceId.parseId(raw)).toEqual(Option.some(parsed));
+    expect(namespaceId.fromParts(parsed.parts)).toEqual(Option.some(parsed));
+    expect(isSafeId(parsed)).toBe(true);
   });
 
   test.each([
@@ -84,8 +86,8 @@ describe("namespaceId", () => {
     { label: "two segments", raw: "prod/sub" },
     ...UNSAFE_SINGLE_SEGMENTS.map(({ label, value }) => ({ label: `unsafe: ${label}`, raw: value })),
   ])("rejects $label", ({ raw }) => {
-    expect(namespaceId.parse(raw)).toBeNull();
-    expect(namespaceId.ofParts({ namespace: raw })).toBeNull();
+    expect(namespaceId.parseId(raw)).toEqual(Option.none());
+    expect(namespaceId.fromParts({ namespace: raw })).toEqual(Option.none());
   });
 });
 
@@ -96,23 +98,16 @@ describe("metricId", () => {
     { label: "single-letter name", raw: "dev/x", namespace: "dev", name: "x" },
     { label: "maximum length name (200 chars)", raw: `prod/A${"b".repeat(199)}`, namespace: "prod", name: `A${"b".repeat(199)}` },
   ])("parses, preserves case, and round-trips $label", ({ raw, namespace, name }) => {
-    const parsed = metricId.parse(raw);
-    expect(parsed).not.toBeNull();
-    expect(parsed!.id).toBe(raw);
-    expect(parsed!.reach).toBe(namespace);
-    expect(parsed!.parts).toEqual({ namespace, name });
-    expect(isSafeId(parsed!)).toBe(true);
-    expect(metricId.ofParts(parsed!.parts)).toEqual(parsed);
+    const parsed = { id: raw, reach: namespace, parts: { namespace, name } };
+    expect(metricId.parseId(raw)).toEqual(Option.some(parsed));
+    expect(metricId.fromParts(parsed.parts)).toEqual(Option.some(parsed));
+    expect(isSafeId(parsed)).toBe(true);
   });
 
   test("treats metric names differing in case as distinct IDs", () => {
-    const lower = metricId.parse("prod/http.latency");
-    const upper = metricId.parse("prod/Http.Latency");
-    expect(lower).not.toBeNull();
-    expect(upper).not.toBeNull();
-    expect(lower!.id).not.toBe(upper!.id);
-    expect(lower!.reach).toBe("prod");
-    expect(upper!.reach).toBe("prod");
+    const idAndReach = (text: string) => Option.map(metricId.parseId(text), ({ id, reach }) => ({ id, reach }));
+    expect(idAndReach("prod/http.latency")).toEqual(Option.some({ id: "prod/http.latency", reach: "prod" }));
+    expect(idAndReach("prod/Http.Latency")).toEqual(Option.some({ id: "prod/Http.Latency", reach: "prod" }));
   });
 
   test.each([
@@ -129,12 +124,12 @@ describe("metricId", () => {
     { label: "double slash", raw: "prod//http.latency" },
     ...UNSAFE_SINGLE_SEGMENTS.map(({ label, value }) => ({ label: `unsafe name: ${label}`, raw: `prod/${value}` })),
   ])("rejects $label", ({ raw }) => {
-    expect(metricId.parse(raw)).toBeNull();
+    expect(metricId.parseId(raw)).toEqual(Option.none());
   });
 
   test.each(UNSAFE_SINGLE_SEGMENTS)("ofParts rejects unsafe segment $label", ({ value }) => {
-    expect(metricId.ofParts({ namespace: value, name: "validMetric" })).toBeNull();
-    expect(metricId.ofParts({ namespace: "prod", name: value })).toBeNull();
+    expect(metricId.fromParts({ namespace: value, name: "validMetric" })).toEqual(Option.none());
+    expect(metricId.fromParts({ namespace: "prod", name: value })).toEqual(Option.none());
   });
 });
 
@@ -145,13 +140,10 @@ describe("monitorId", () => {
     { label: "case preserved in monitor", raw: "prod/AlertRule_42", namespace: "prod", monitor: "AlertRule_42" },
     { label: "maximum length monitor (128 chars)", raw: `prod/m${"9".repeat(127)}`, namespace: "prod", monitor: `m${"9".repeat(127)}` },
   ])("parses and round-trips $label", ({ raw, namespace, monitor }) => {
-    const parsed = monitorId.parse(raw);
-    expect(parsed).not.toBeNull();
-    expect(parsed!.id).toBe(raw);
-    expect(parsed!.reach).toBe(namespace);
-    expect(parsed!.parts).toEqual({ namespace, monitor });
-    expect(isSafeId(parsed!)).toBe(true);
-    expect(monitorId.ofParts(parsed!.parts)).toEqual(parsed);
+    const parsed = { id: raw, reach: namespace, parts: { namespace, monitor } };
+    expect(monitorId.parseId(raw)).toEqual(Option.some(parsed));
+    expect(monitorId.fromParts(parsed.parts)).toEqual(Option.some(parsed));
+    expect(isSafeId(parsed)).toBe(true);
   });
 
   test.each([
@@ -163,7 +155,7 @@ describe("monitorId", () => {
     { label: "extra segment", raw: "prod/a/b" },
     ...UNSAFE_SINGLE_SEGMENTS.map(({ label, value }) => ({ label: `unsafe monitor: ${label}`, raw: `prod/${value}` })),
   ])("rejects $label", ({ raw }) => {
-    expect(monitorId.parse(raw)).toBeNull();
+    expect(monitorId.parseId(raw)).toEqual(Option.none());
   });
 });
 
@@ -174,13 +166,10 @@ describe("logStreamId", () => {
     { label: "case preserved in stream", raw: "prod/AuthService.Audit", namespace: "prod", stream: "AuthService.Audit" },
     { label: "maximum length stream (128 chars)", raw: `prod/s${"a".repeat(127)}`, namespace: "prod", stream: `s${"a".repeat(127)}` },
   ])("parses and round-trips $label", ({ raw, namespace, stream }) => {
-    const parsed = logStreamId.parse(raw);
-    expect(parsed).not.toBeNull();
-    expect(parsed!.id).toBe(raw);
-    expect(parsed!.reach).toBe(namespace);
-    expect(parsed!.parts).toEqual({ namespace, stream });
-    expect(isSafeId(parsed!)).toBe(true);
-    expect(logStreamId.ofParts(parsed!.parts)).toEqual(parsed);
+    const parsed = { id: raw, reach: namespace, parts: { namespace, stream } };
+    expect(logStreamId.parseId(raw)).toEqual(Option.some(parsed));
+    expect(logStreamId.fromParts(parsed.parts)).toEqual(Option.some(parsed));
+    expect(isSafeId(parsed)).toBe(true);
   });
 
   test.each([
@@ -192,7 +181,7 @@ describe("logStreamId", () => {
     { label: "three segments", raw: "prod/api/v2" },
     ...UNSAFE_SINGLE_SEGMENTS.map(({ label, value }) => ({ label: `unsafe stream: ${label}`, raw: `prod/${value}` })),
   ])("rejects $label", ({ raw }) => {
-    expect(logStreamId.parse(raw)).toBeNull();
+    expect(logStreamId.parseId(raw)).toEqual(Option.none());
   });
 });
 
@@ -200,16 +189,15 @@ describe("resource type gate hooks", () => {
   test("metric refuses explicit create and lists by namespace", () => {
     const { metric } = observability.resourceTypes;
     expect(metric.createdIn.id).toBe(namespaceId);
-    expect(metric.createdIn.read({})).toBeNull();
-    expect(metric.createdIn.write({}, namespaceId.parse("prod")!)).toEqual({});
+    expect(metric.createdIn.readId({})).toEqual(Option.none());
+    expect(metric.createdIn.write({}, prod)).toEqual({});
 
-    const parsedParent = metric.listedIn.read({ namespace: "prod" });
-    expect(parsedParent).toEqual(namespaceId.parse("prod"));
-    expect(metric.listedIn.write({ namespace: "ignored" }, parsedParent as Exclude<typeof parsedParent, null | "everything">)).toEqual({
-      namespace: "prod",
-    });
-    expect(metric.listedIn.read({ namespace: "INVALID" })).toBeNull();
-    expect(metric.idAfter(metricId.parse("prod/cpu.usage")!, {})).toBe("unchanged");
+    const listedIn = placeListed(metric.listedIn);
+    expect(listedIn.readId({ namespace: "prod" })).toEqual(Option.some(prod));
+    expect(listedIn.write({ namespace: "ignored" }, prod)).toEqual({ namespace: "prod" });
+    expect(listedIn.readId({ namespace: "INVALID" })).toEqual(Option.none());
+    const cpuUsage = { id: "prod/cpu.usage", reach: "prod", parts: { namespace: "prod", name: "cpu.usage" } };
+    expect(metric.idAfterChanges(cpuUsage, {})).toBe("unchanged");
   });
 
   test("monitor creates and lists in namespace while preserving human-readable names", () => {
@@ -225,85 +213,53 @@ describe("resource type gate hooks", () => {
       severity: "critical",
       enabled: true,
     };
-    const parsedPlace = monitor.createdIn.read(spec);
-    expect(parsedPlace).toEqual(namespaceId.parse("prod"));
-    const rewritten = monitor.createdIn.write(spec, parsedPlace!);
-    expect(rewritten).toEqual(spec);
-    expect(monitor.createdIn.read(rewritten)).toEqual(parsedPlace);
+    expect(monitor.createdIn.readId(spec)).toEqual(Option.some(prod));
+    expect(monitor.createdIn.write(spec, prod)).toEqual(spec);
 
-    expect(monitor.listedIn.read({ namespace: "prod" })).toEqual(namespaceId.parse("prod"));
-    expect(monitor.listedIn.write({ namespace: "other" }, namespaceId.parse("prod")!)).toEqual({ namespace: "prod" });
-    expect(monitor.idAfter(monitorId.parse("prod/mon_1")!, { name: "Renamed Monitor" })).toBe("unchanged");
+    const listedIn = placeListed(monitor.listedIn);
+    expect(listedIn.readId({ namespace: "prod" })).toEqual(Option.some(prod));
+    expect(listedIn.write({ namespace: "other" }, prod)).toEqual({ namespace: "prod" });
+    // A monitor's name is no part of its id, so renaming one leaves the id as it was.
+    const monitorOne = { id: "prod/mon_1", reach: "prod", parts: { namespace: "prod", monitor: "mon_1" } };
+    expect(monitor.idAfterChanges(monitorOne, { name: "Renamed Monitor" })).toBe("unchanged");
   });
 
   test("log refuses explicit create and lists by namespace", () => {
     const { log } = observability.resourceTypes;
     expect(log.createdIn.id).toBe(namespaceId);
-    expect(log.createdIn.read({})).toBeNull();
-    expect(log.createdIn.write({}, namespaceId.parse("prod")!)).toEqual({});
+    expect(log.createdIn.readId({})).toEqual(Option.none());
+    expect(log.createdIn.write({}, prod)).toEqual({});
 
-    const parsedParent = log.listedIn.read({ namespace: "prod" });
-    expect(parsedParent).toEqual(namespaceId.parse("prod"));
-    expect(log.listedIn.write({ namespace: "other" }, parsedParent as Exclude<typeof parsedParent, null | "everything">)).toEqual({
-      namespace: "prod",
-    });
-    expect(log.listedIn.read({ namespace: "prod/sub" })).toBeNull();
-    expect(log.idAfter(logStreamId.parse("prod/api")!, {})).toBe("unchanged");
+    const listedIn = placeListed(log.listedIn);
+    expect(listedIn.readId({ namespace: "prod" })).toEqual(Option.some(prod));
+    expect(listedIn.write({ namespace: "other" }, prod)).toEqual({ namespace: "prod" });
+    expect(listedIn.readId({ namespace: "prod/sub" })).toEqual(Option.none());
+    const api = { id: "prod/api", reach: "prod", parts: { namespace: "prod", stream: "api" } };
+    expect(log.idAfterChanges(api, {})).toBe("unchanged");
   });
 });
 
 describe("jive-abstract-resource-provider contract validation", () => {
-  test("extractResourceProviderManifest discovers observability as the single provider export", () => {
-    const extracted = extractResourceProviderManifest({
-      packageName: "jive-resource-provider-observability",
-      entry: providerModule,
-    });
-    expect(Result.isSuccess(extracted)).toBe(true);
-    if (Result.isFailure(extracted)) return;
+  const source = { packageName: "jive-resource-provider-observability", maybeConfiguredKind: Option.none() };
 
-    const manifest = extracted.success;
+  test("extractResourceProviderManifest discovers observability as the single provider export", () => {
+    const manifest = Result.getOrThrow(extractResourceProviderManifest({ ...source, entry: providerModule }));
     expect(manifest.kind).toBe("observability");
     expect(manifest.exportName).toBe("observability");
-    expect(manifest.resourceTypes.map((rt) => rt.name)).toEqual(["metric", "monitor", "log"]);
-    expect(manifest.resourceTypes.map((rt) => rt.module)).toEqual(["metrics", "monitors", "logs"]);
-
-    const metric = manifest.resourceTypes[0]!;
-    expect(metric.permissions).toEqual(["read", "ingest"]);
-    expect(metric.idParts).toEqual(["namespace", "name"]);
-    expect(metric.operations.map((op) => ({ name: op.name, requires: op.requires, authorizeAt: op.authorizeAt }))).toEqual([
-      { name: "ingest", requires: "ingest", authorizeAt: undefined },
-      { name: "ingestBatch", requires: "ingest", authorizeAt: "createdIn" },
-      { name: "query", requires: "read", authorizeAt: undefined },
+    expect(manifest.resourceTypes.map(({ name, module, idParts }) => ({ name, module, idParts }))).toEqual([
+      { name: "metric", module: "metrics", idParts: Option.some(["namespace", "name"]) },
+      { name: "monitor", module: "monitors", idParts: Option.some(["namespace", "monitor"]) },
+      { name: "log", module: "logs", idParts: Option.some(["namespace", "stream"]) },
     ]);
+    const operations = manifest.resourceTypes.flatMap(({ operations }) => operations);
+    expect(operations.filter(({ authorizeAt }) => Option.isSome(authorizeAt)).map(({ name }) => name)).toEqual(["ingestBatch"]);
 
-    const monitor = manifest.resourceTypes[1]!;
-    expect(monitor.permissions).toEqual(["read", "write"]);
-    expect(monitor.idParts).toEqual(["namespace", "monitor"]);
-    expect(monitor.operations.map((op) => ({ name: op.name, requires: op.requires }))).toEqual([
-      { name: "status", requires: "read" },
-      { name: "mute", requires: "write" },
-      { name: "unmute", requires: "write" },
-    ]);
-
-    const log = manifest.resourceTypes[2]!;
-    expect(log.permissions).toEqual(["read", "ingest"]);
-    expect(log.idParts).toEqual(["namespace", "stream"]);
-    expect(log.operations.map((op) => ({ name: op.name, requires: op.requires }))).toEqual([
-      { name: "ingest", requires: "ingest" },
-      { name: "query", requires: "read" },
-    ]);
-
-    expect(() =>
-      Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(manifest),
-    ).not.toThrow();
+    const published = Schema.encodeSync(ResourceProviderManifestSchema)(manifest);
+    expect(Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(published)).toEqual(manifest);
   });
 
   test("validateResourceProvider succeeds directly on observability", () => {
-    const validated = validateResourceProvider({
-      provider: observability,
-      exportName: "observability",
-      packageName: "jive-resource-provider-observability",
-    });
+    const validated = validateResourceProvider({ ...source, provider: observability, exportName: "observability" });
     expect(Result.isSuccess(validated)).toBe(true);
   });
 });
@@ -311,82 +267,50 @@ describe("jive-abstract-resource-provider contract validation", () => {
 describe("ObservabilityComponentApi and exported types", () => {
   test("type-checks component modules, operations, and domain shapes", () => {
     type Api = ObservabilityComponentApi;
+    type StandardFunction = "create" | "get" | "list" | "update" | "remove";
+    type Refused = { status: "refused"; reason: string };
 
-    assertType<AssertEqual<keyof Api, "connection" | "metrics" | "monitors" | "logs">>();
-    assertType<
-      AssertEqual<
-        keyof Api["metrics"],
-        "create" | "get" | "list" | "update" | "remove" | "ingest" | "ingestBatch" | "query"
-      >
-    >();
-    assertType<
-      AssertEqual<
-        keyof Api["monitors"],
-        "create" | "get" | "list" | "update" | "remove" | "status" | "mute" | "unmute"
-      >
-    >();
-    assertType<
-      AssertEqual<
-        keyof Api["logs"],
-        "create" | "get" | "list" | "update" | "remove" | "ingest" | "query"
-      >
-    >();
+    expectTypeOf<keyof Api>().toEqualTypeOf<"connection" | "metrics" | "monitors" | "logs">();
+    expectTypeOf<keyof Api["metrics"]>().toEqualTypeOf<StandardFunction | "ingest" | "ingestBatch" | "query">();
+    expectTypeOf<keyof Api["monitors"]>().toEqualTypeOf<StandardFunction | "status" | "mute" | "unmute">();
+    expectTypeOf<keyof Api["logs"]>().toEqualTypeOf<StandardFunction | "ingest" | "query">();
 
-    assertType<AssertEqual<MetricKind, "gauge" | "counter" | "histogram">>();
-    assertType<AssertEqual<MetricAggregation, "avg" | "sum" | "min" | "max" | "count" | "p95" | "p99">>();
-    assertType<AssertEqual<LogSeverity, "debug" | "info" | "warn" | "error" | "fatal">>();
-    assertType<AssertEqual<MonitorOperator, "gt" | "gte" | "lt" | "lte">>();
-    assertType<AssertEqual<MonitorSeverity, "warning" | "critical">>();
-    assertType<AssertEqual<MonitorState, "ok" | "warn" | "alert" | "noData">>();
+    expectTypeOf<MetricKind>().toEqualTypeOf<"gauge" | "counter" | "histogram">();
+    expectTypeOf<MetricAggregation>().toEqualTypeOf<"avg" | "sum" | "min" | "max" | "count" | "p95" | "p99">();
+    expectTypeOf<LogSeverity>().toEqualTypeOf<"debug" | "info" | "warn" | "error" | "fatal">();
+    expectTypeOf<MonitorOperator>().toEqualTypeOf<"gt" | "gte" | "lt" | "lte">();
+    expectTypeOf<MonitorSeverity>().toEqualTypeOf<"warning" | "critical">();
+    expectTypeOf<MonitorState>().toEqualTypeOf<"ok" | "warn" | "alert" | "noData">();
 
-    assertType<AssertEqual<FunctionArgs<Api["metrics"]["ingest"]>["samples"], Array<MetricSample>>>();
-    assertType<AssertEqual<FunctionArgs<Api["metrics"]["ingestBatch"]>["metrics"], Array<MetricBatchItem>>>();
-    assertType<
-      AssertEqual<
-        FunctionReturnType<Api["metrics"]["query"]>,
-        { status: "queried"; series: Array<MetricSeries> } | { status: "refused"; reason: string }
-      >
-    >();
+    expectTypeOf<FunctionArgs<Api["metrics"]["ingest"]>["samples"]>().toEqualTypeOf<Array<MetricSample>>();
+    expectTypeOf<FunctionArgs<Api["metrics"]["ingestBatch"]>["metrics"]>().toEqualTypeOf<Array<MetricBatchItem>>();
+    expectTypeOf<FunctionReturnType<Api["metrics"]["query"]>>().toEqualTypeOf<{ status: "queried"; series: Array<MetricSeries> } | Refused>();
 
-    assertType<AssertEqual<FunctionArgs<Api["monitors"]["create"]>["spec"], MonitorSpec>>();
-    assertType<AssertEqual<FunctionArgs<Api["monitors"]["update"]>["changes"], MonitorChanges>>();
-    assertType<
-      AssertEqual<
-        FunctionReturnType<Api["monitors"]["status"]>,
-        | { status: "found"; state: MonitorState; enabled: boolean; lastTriggeredAt: number | null; mutedUntil: number | null }
-        | { status: "refused"; reason: string }
-      >
-    >();
-    assertType<
-      AssertEqual<
-        FunctionReturnType<Api["monitors"]["mute"]>,
-        { status: "muted"; silenceId: string; mutedUntil: number } | { status: "refused"; reason: string }
-      >
-    >();
-    assertType<
-      AssertEqual<
-        FunctionReturnType<Api["monitors"]["unmute"]>,
-        { status: "unmuted" } | { status: "refused"; reason: string }
-      >
-    >();
+    expectTypeOf<FunctionArgs<Api["monitors"]["create"]>["spec"]>().toEqualTypeOf<MonitorSpec>();
+    expectTypeOf<FunctionArgs<Api["monitors"]["update"]>["changes"]>().toEqualTypeOf<MonitorChanges>();
+    expectTypeOf<FunctionReturnType<Api["monitors"]["mute"]>>().toEqualTypeOf<{ status: "muted"; silenceId: string; mutedUntil: number } | Refused>();
+    expectTypeOf<FunctionReturnType<Api["monitors"]["unmute"]>>().toEqualTypeOf<{ status: "unmuted" } | Refused>();
+    expectTypeOf<FunctionArgs<Api["logs"]["ingest"]>["entries"]>().toEqualTypeOf<Array<LogIngestEntry>>();
 
-    assertType<AssertEqual<FunctionArgs<Api["logs"]["ingest"]>["entries"], Array<LogIngestEntry>>>();
-    assertType<
-      AssertEqual<
-        FunctionReturnType<Api["logs"]["query"]>,
-        { status: "listed"; entries: Array<LogEntry>; cursor: string | null } | { status: "refused"; reason: string }
-      >
-    >();
+    // What has no value yet is null where it crosses Convex: a monitor that never triggered or isn't muted, a last page.
+    const monitorStatus = observability.resourceTypes.monitor.operations.status.returns;
+    expectTypeOf<FunctionReturnType<Api["monitors"]["status"]>>().toEqualTypeOf<Infer<typeof monitorStatus> | Refused>();
+    expect(monitorStatus.fields.lastTriggeredAt.members.map(({ kind }) => kind)).toEqual(["float64", "null"]);
+    expect(monitorStatus.fields.mutedUntil.members.map(({ kind }) => kind)).toEqual(["float64", "null"]);
+    const listedLogs = observability.resourceTypes.log.operations.query.returns;
+    expectTypeOf<FunctionReturnType<Api["logs"]["query"]>>().toEqualTypeOf<Infer<typeof listedLogs> | Refused>();
+    expectTypeOf<Infer<typeof listedLogs>["entries"]>().toEqualTypeOf<Array<LogEntry>>();
+    expect(listedLogs.fields.cursor.members.map(({ kind }) => kind)).toEqual(["string", "null"]);
 
-    // Confirm MonitorResource requires severity & enabled while MonitorSpec leaves them optional.
-    assertType<AssertEqual<MonitorSpec["severity"], MonitorSeverity | undefined>>();
-    assertType<AssertEqual<MonitorSpec["enabled"], boolean | undefined>>();
-    assertType<AssertEqual<MonitorResource["severity"], MonitorSeverity>>();
-    assertType<AssertEqual<MonitorResource["enabled"], boolean>>();
+    // A monitor always has a severity and says whether it is enabled, while the spec it is created from may leave both out.
+    expect([monitorSpec.fields.severity.isOptional, monitorSpec.fields.enabled.isOptional]).toEqual(["optional", "optional"]);
+    expect([monitorResource.fields.severity.isOptional, monitorResource.fields.enabled.isOptional]).toEqual(["required", "required"]);
+    expectTypeOf<MonitorResource["severity"]>().toEqualTypeOf<MonitorSeverity>();
+    expectTypeOf<MonitorResource["enabled"]>().toEqualTypeOf<boolean>();
 
-    // Confirm LogIngestEntry leaves attributes optional while queried LogEntry always includes attributes.
-    assertType<AssertEqual<LogIngestEntry["attributes"], Record<string, string> | undefined>>();
-    assertType<AssertEqual<LogEntry["attributes"], Record<string, string>>>();
+    // An ingested entry may leave its attributes out, while a queried one always has them.
+    expect(logIngestEntry.fields.attributes.isOptional).toBe("optional");
+    expectTypeOf<LogEntry["attributes"]>().toEqualTypeOf<Record<string, string>>();
 
     // Confirm all discriminated MonitorQuery branches are assignable.
     const queries: ReadonlyArray<MonitorQuery> = [
@@ -412,5 +336,75 @@ describe("ObservabilityComponentApi and exported types", () => {
     expect(samplePoint.value).toBe(42.5);
     expect(sampleMetricResource.kind).toBe("gauge");
     expect(sampleLogStream.stream).toBe("api");
+  });
+});
+
+describe("what a grant on an observability platform is checked against", () => {
+  const { metric, monitor, log } = observability.resourceTypes;
+  const metricListedIn = placeListed(metric.listedIn);
+  const monitorListedIn = placeListed(monitor.listedIn);
+  const logListedIn = placeListed(log.listedIn);
+  const newMonitor: MonitorSpec = {
+    namespace: "prod",
+    name: "High error rate",
+    query: { kind: "raw", expression: "errors > 1" },
+    message: "Too many errors",
+    threshold: 1,
+    operator: "gt",
+    windowSeconds: 60,
+  };
+
+  test.each(UNSAFE_SINGLE_SEGMENTS)("a namespace that is a $label is refused, wherever it says which one is meant", ({ value }) => {
+    expect(monitor.createdIn.readId({ ...newMonitor, namespace: value })).toEqual(Option.none());
+    expect(monitorListedIn.readId({ namespace: value })).toEqual(Option.none());
+    expect(metricListedIn.readId({ namespace: value })).toEqual(Option.none());
+    expect(logListedIn.readId({ namespace: value })).toEqual(Option.none());
+  });
+
+  test.each(UNSAFE_SINGLE_SEGMENTS)("a monitor's or a log stream's id is made of no part that is a $label", ({ value }) => {
+    expect(monitorId.fromParts({ namespace: value, monitor: "errors" })).toEqual(Option.none());
+    expect(monitorId.fromParts({ namespace: "prod", monitor: value })).toEqual(Option.none());
+    expect(logStreamId.fromParts({ namespace: value, stream: "api" })).toEqual(Option.none());
+    expect(logStreamId.fromParts({ namespace: "prod", stream: value })).toEqual(Option.none());
+  });
+
+  test("a monitor is created in, and every type is listed under, the namespace that was checked", () => {
+    expect(monitor.createdIn.id).toBe(namespaceId);
+    expect(monitor.createdIn.write({ ...newMonitor, namespace: "other" }, prod)).toEqual(newMonitor);
+    for (const listedIn of [metricListedIn, monitorListedIn, logListedIn]) {
+      expect(listedIn.id).toBe(namespaceId);
+      expect(listedIn.write({ namespace: "other" }, prod)).toEqual({ namespace: "prod" });
+    }
+  });
+
+  test("each function needs its permission", () => {
+    expect(metric.id).toBe(metricId);
+    expect(metric.permissions).toEqual(["read", "ingest"]);
+    expect(metric.requires).toEqual({ create: "ingest", get: "read", list: "read", update: "ingest", remove: "ingest" });
+    expect(monitor.id).toBe(monitorId);
+    expect(monitor.permissions).toEqual(["read", "write"]);
+    expect(monitor.requires).toEqual({ create: "write", get: "read", list: "read", update: "write", remove: "write" });
+    expect(log.id).toBe(logStreamId);
+    expect(log.permissions).toEqual(["read", "ingest"]);
+    expect(log.requires).toEqual({ create: "ingest", get: "read", list: "read", update: "ingest", remove: "ingest" });
+  });
+
+  test("each operation needs its permission, and only a batch is decided on the namespace its metrics are made in", () => {
+    const asked = (operations: Readonly<Record<string, OperationDefinition>>) =>
+      Object.entries(operations).map(([name, { requires, authorizeOn, idArguments }]) => ({ name, requires, authorizeOn, idArguments }));
+    expect(asked(metric.operations)).toEqual([
+      { name: "ingest", requires: "ingest", authorizeOn: "resource", idArguments: [] },
+      { name: "ingestBatch", requires: "ingest", authorizeOn: "createdIn", idArguments: [] },
+      { name: "query", requires: "read", authorizeOn: "resource", idArguments: [] },
+    ]);
+    expect(asked(monitor.operations)).toEqual([
+      { name: "status", requires: "read", authorizeOn: "resource", idArguments: [] },
+      { name: "mute", requires: "write", authorizeOn: "resource", idArguments: [] },
+      { name: "unmute", requires: "write", authorizeOn: "resource", idArguments: [] },
+    ]);
+    expect(asked(log.operations)).toEqual([
+      { name: "ingest", requires: "ingest", authorizeOn: "resource", idArguments: [] },
+      { name: "query", requires: "read", authorizeOn: "resource", idArguments: [] },
+    ]);
   });
 });
