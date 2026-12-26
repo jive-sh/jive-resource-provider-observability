@@ -1,2 +1,60 @@
 # jive-resource-provider-observability
-Jive resource provider for observability platforms (metrics, monitors, logs)
+
+The Jive resource provider for observability platforms. It declares the `metric`, `monitor`, and `log` resource types,
+their ID formats, permissions, and custom operations using
+[`jive-abstract-resource-provider`](https://www.npmjs.com/package/jive-abstract-resource-provider), and connectors such
+as `jive-connector-maple` implement it against `ObservabilityComponentApi`.
+
+## Resource types
+
+| Resource type | Module | ID format | Permissions | Operations |
+| --- | --- | --- | --- | --- |
+| `metric` | `metrics` | `<namespace>/<name>` | `read`, `ingest` | `ingest`, `ingestBatch`, `query` |
+| `monitor` | `monitors` | `<namespace>/<monitor>` | `read`, `write` | `status`, `mute`, `unmute` |
+| `log` | `logs` | `<namespace>/<stream>` | `read`, `ingest` | `ingest`, `query` |
+
+### ID formats
+
+All IDs are case-sensitive (`ignoresCase: false`) and use `namespace` as their reach segment:
+
+- `namespaceId`: `<namespace>` (`^[a-z0-9][a-z0-9_-]{0,62}$`)
+- `metricId`: `<namespace>/<name>` (`name`: `^[A-Za-z][A-Za-z0-9._-]{0,199}$`)
+- `monitorId`: `<namespace>/<monitor>` (`monitor`: `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+- `logStreamId`: `<namespace>/<stream>` (`stream`: `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+### Resource semantics
+
+- **Metrics (`metric`)**: Created implicitly on ingest (`createdIn.read` returns `null`, refusing explicit `create` at
+  the gate). `ingest` appends samples to a single metric ID; `ingestBatch` sets `authorizeAt: "createdIn"` to authorize
+  multi-metric ingestion against `namespaceId`; `query` returns aggregated time-series points (`avg`, `sum`, `min`,
+  `max`, `count`, `p95`, `p99`).
+- **Monitors (`monitor`)**: Full CRUD lifecycle scoped by `namespaceId` (`createdIn` and `listedIn`) with a
+  discriminated `monitorQuery` union (`metric`, `log`, or provider-native `raw` expressions), threshold/operator/window
+  settings, and `status`, `mute`, and `unmute` operations.
+- **Logs (`log`)**: Created implicitly on ingest (`createdIn.read` returns `null`). `ingest` appends structured entries
+  (`debug`, `info`, `warn`, `error`, `fatal`) to a log stream; `query` searches and paginates entries with a cursor.
+
+## Usage
+
+```ts
+import {
+  observability,
+  type ObservabilityComponentApi,
+} from "jive-resource-provider-observability";
+```
+
+Connectors declare `providers: [observability]` and check their generated Convex `ComponentApi` against
+`ObservabilityComponentApi`.
+
+## Developing
+
+```sh
+bun install
+bun run jive:cicd:get-config
+bun run jive:cicd:build
+bun run jive:cicd:audit
+bun run validate
+```
+
+`jive-resource-provider cicd build` compiles the package, validates the exported provider contract, and writes the
+serialized `jive.resourceProvider` metadata into `dist/base/package.json`.

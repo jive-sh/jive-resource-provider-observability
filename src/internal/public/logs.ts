@@ -1,0 +1,94 @@
+import { v, type Infer } from "convex/values";
+import { defineResourceType } from "jive-abstract-resource-provider";
+import { logStreamId, namespaceId } from "./ids";
+
+export const logSeverity = v.union(
+  v.literal("debug"),
+  v.literal("info"),
+  v.literal("warn"),
+  v.literal("error"),
+  v.literal("fatal"),
+);
+export type LogSeverity = Infer<typeof logSeverity>;
+
+export const logIngestEntry = v.object({
+  timestamp: v.number(),
+  severity: logSeverity,
+  body: v.string(),
+  attributes: v.optional(v.record(v.string(), v.string())),
+});
+export type LogIngestEntry = Infer<typeof logIngestEntry>;
+
+export const logEntry = v.object({
+  timestamp: v.number(),
+  severity: logSeverity,
+  body: v.string(),
+  attributes: v.record(v.string(), v.string()),
+});
+export type LogEntry = Infer<typeof logEntry>;
+
+export const logStreamResource = v.object({
+  id: v.string(),
+  namespace: v.string(),
+  stream: v.string(),
+});
+export type LogStreamResource = Infer<typeof logStreamResource>;
+
+export const logResourceType = defineResourceType({
+  module: "logs",
+  label: "Logs",
+  description: "Structured log streams and log entries grouped by namespace",
+  spec: v.object({}),
+  resource: logStreamResource,
+  changes: v.object({}),
+  parent: v.object({ namespace: v.string() }),
+  id: logStreamId,
+  // Log streams are created implicitly on ingest, so `create` is refused at the gate.
+  createdIn: {
+    id: namespaceId,
+    read: () => null,
+    write: (spec) => spec,
+  },
+  listedIn: {
+    id: namespaceId,
+    read: ({ namespace }) => namespaceId.ofParts({ namespace }),
+    write: (parent, { parts }) => ({ ...parent, namespace: parts["namespace"]! }),
+  },
+  idAfter: () => "unchanged",
+  permissions: ["read", "ingest"],
+  requires: {
+    create: "ingest",
+    get: "read",
+    list: "read",
+    update: "ingest",
+    remove: "ingest",
+  },
+  operations: {
+    ingest: {
+      requires: "ingest",
+      args: {
+        entries: v.array(logIngestEntry),
+      },
+      returns: v.object({
+        status: v.literal("accepted"),
+        count: v.number(),
+      }),
+    },
+    query: {
+      requires: "read",
+      args: {
+        from: v.number(),
+        to: v.number(),
+        search: v.optional(v.string()),
+        severity: v.optional(logSeverity),
+        limit: v.optional(v.number()),
+        cursor: v.optional(v.string()),
+      },
+      returns: v.object({
+        status: v.literal("listed"),
+        entries: v.array(logEntry),
+        cursor: v.union(v.string(), v.null()),
+      }),
+    },
+  },
+});

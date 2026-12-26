@@ -1,0 +1,126 @@
+import { v, type Infer } from "convex/values";
+import { defineResourceType } from "jive-abstract-resource-provider";
+import { metricId, namespaceId } from "./ids";
+
+export const metricKind = v.union(
+  v.literal("gauge"),
+  v.literal("counter"),
+  v.literal("histogram"),
+);
+export type MetricKind = Infer<typeof metricKind>;
+
+export const metricAggregation = v.union(
+  v.literal("avg"),
+  v.literal("sum"),
+  v.literal("min"),
+  v.literal("max"),
+  v.literal("count"),
+  v.literal("p95"),
+  v.literal("p99"),
+);
+export type MetricAggregation = Infer<typeof metricAggregation>;
+
+export const metricSample = v.object({
+  timestamp: v.number(),
+  value: v.number(),
+  kind: metricKind,
+  attributes: v.optional(v.record(v.string(), v.string())),
+});
+export type MetricSample = Infer<typeof metricSample>;
+
+export const metricBatchItem = v.object({
+  name: v.string(),
+  unit: v.optional(v.string()),
+  samples: v.array(metricSample),
+});
+export type MetricBatchItem = Infer<typeof metricBatchItem>;
+
+export const metricPoint = v.object({
+  timestamp: v.number(),
+  value: v.number(),
+});
+export type MetricPoint = Infer<typeof metricPoint>;
+
+export const metricSeries = v.object({
+  attributes: v.record(v.string(), v.string()),
+  points: v.array(metricPoint),
+});
+export type MetricSeries = Infer<typeof metricSeries>;
+
+export const metricResource = v.object({
+  id: v.string(),
+  namespace: v.string(),
+  name: v.string(),
+  kind: metricKind,
+  unit: v.union(v.string(), v.null()),
+});
+export type MetricResource = Infer<typeof metricResource>;
+
+export const metricResourceType = defineResourceType({
+  module: "metrics",
+  label: "Metrics",
+  description: "Time-series metrics and telemetry samples grouped by namespace",
+  spec: v.object({}),
+  resource: metricResource,
+  changes: v.object({}),
+  parent: v.object({ namespace: v.string() }),
+  id: metricId,
+  // Metrics are created implicitly on ingest: `create` is refused at the gate while `ingestBatch` authorizes at `namespaceId`.
+  createdIn: {
+    id: namespaceId,
+    read: () => null,
+    write: (spec) => spec,
+  },
+  listedIn: {
+    id: namespaceId,
+    read: ({ namespace }) => namespaceId.ofParts({ namespace }),
+    write: (parent, { parts }) => ({ ...parent, namespace: parts["namespace"]! }),
+  },
+  idAfter: () => "unchanged",
+  permissions: ["read", "ingest"],
+  requires: {
+    create: "ingest",
+    get: "read",
+    list: "read",
+    update: "ingest",
+    remove: "ingest",
+  },
+  operations: {
+    ingest: {
+      requires: "ingest",
+      args: {
+        samples: v.array(metricSample),
+      },
+      returns: v.object({
+        status: v.literal("accepted"),
+        count: v.number(),
+      }),
+    },
+    ingestBatch: {
+      authorizeAt: "createdIn",
+      requires: "ingest",
+      args: {
+        metrics: v.array(metricBatchItem),
+      },
+      returns: v.object({
+        status: v.literal("accepted"),
+        count: v.number(),
+      }),
+    },
+    query: {
+      requires: "read",
+      args: {
+        from: v.number(),
+        to: v.number(),
+        aggregation: metricAggregation,
+        stepSeconds: v.optional(v.number()),
+        filter: v.optional(v.record(v.string(), v.string())),
+        groupBy: v.optional(v.array(v.string())),
+      },
+      returns: v.object({
+        status: v.literal("queried"),
+        series: v.array(metricSeries),
+      }),
+    },
+  },
+});
