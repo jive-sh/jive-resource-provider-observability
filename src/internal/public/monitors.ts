@@ -30,26 +30,13 @@ export type RawMonitorQuery = Infer<typeof rawMonitorQuery>;
 export const monitorQuery = v.union(metricMonitorQuery, logMonitorQuery, rawMonitorQuery);
 export type MonitorQuery = Infer<typeof monitorQuery>;
 
-export const monitorOperator = v.union(
-  v.literal("gt"),
-  v.literal("gte"),
-  v.literal("lt"),
-  v.literal("lte"),
-);
+export const monitorOperator = v.union(v.literal("gt"), v.literal("gte"), v.literal("lt"), v.literal("lte"));
 export type MonitorOperator = Infer<typeof monitorOperator>;
 
-export const monitorSeverity = v.union(
-  v.literal("warning"),
-  v.literal("critical"),
-);
+export const monitorSeverity = v.union(v.literal("warning"), v.literal("critical"));
 export type MonitorSeverity = Infer<typeof monitorSeverity>;
 
-export const monitorState = v.union(
-  v.literal("ok"),
-  v.literal("warn"),
-  v.literal("alert"),
-  v.literal("noData"),
-);
+export const monitorState = v.union(v.literal("ok"), v.literal("warn"), v.literal("alert"), v.literal("noData"));
 export type MonitorState = Infer<typeof monitorState>;
 
 export const monitorSpec = v.object({

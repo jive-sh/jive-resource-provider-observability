@@ -14,5 +14,4 @@ export const observability = defineResourceProvider({
 });
 
 /** The Convex component API every observability connector implements and is validated against. */
-export type ObservabilityComponentApi<Name extends ComponentName = ComponentName> =
-  ProviderComponentApi<typeof observability, Name>;
+export type ObservabilityComponentApi<Name extends ComponentName = ComponentName> = ProviderComponentApi<typeof observability, Name>;

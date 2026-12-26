@@ -3,13 +3,7 @@ import { Option } from "effect";
 import { defineResourceType, OPERATION_DEFAULTS } from "jive-abstract-resource-provider";
 import { logStreamId, namespaceId } from "./ids";
 
-export const logSeverity = v.union(
-  v.literal("debug"),
-  v.literal("info"),
-  v.literal("warn"),
-  v.literal("error"),
-  v.literal("fatal"),
-);
+export const logSeverity = v.union(v.literal("debug"), v.literal("info"), v.literal("warn"), v.literal("error"), v.literal("fatal"));
 export type LogSeverity = Infer<typeof logSeverity>;
 
 export const logIngestEntry = v.object({

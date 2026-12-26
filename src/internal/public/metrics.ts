@@ -3,11 +3,7 @@ import { Option } from "effect";
 import { defineResourceType, OPERATION_DEFAULTS } from "jive-abstract-resource-provider";
 import { metricId, namespaceId } from "./ids";
 
-export const metricKind = v.union(
-  v.literal("gauge"),
-  v.literal("counter"),
-  v.literal("histogram"),
-);
+export const metricKind = v.union(v.literal("gauge"), v.literal("counter"), v.literal("histogram"));
 export type MetricKind = Infer<typeof metricKind>;
 
 export const metricAggregation = v.union(
