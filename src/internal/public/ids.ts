@@ -4,6 +4,7 @@ const NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const METRIC_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{0,199}$/;
 const MONITOR_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const LOG_STREAM_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const DASHBOARD_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** Namespace scope shared across observability resources, e.g. `prod` or `team-core`. */
 export const namespaceId = segmentedId({
@@ -37,6 +38,16 @@ export const logStreamId = segmentedId({
   parts: [
     { name: "namespace", allowed: NAMESPACE_PATTERN },
     { name: "stream", allowed: LOG_STREAM_NAME_PATTERN },
+  ],
+  ignoresCase: false,
+  reach: "namespace",
+});
+
+/** Dashboard identifier scoped to a namespace, e.g. `prod/dash_01HZX`. */
+export const dashboardId = segmentedId({
+  parts: [
+    { name: "namespace", allowed: NAMESPACE_PATTERN },
+    { name: "dashboard", allowed: DASHBOARD_NAME_PATTERN },
   ],
   ignoresCase: false,
   reach: "namespace",

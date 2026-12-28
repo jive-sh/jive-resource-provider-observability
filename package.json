@@ -2,8 +2,8 @@
   "$schema": "./package.schema.json",
   "license": "MIT",
   "name": "jive-resource-provider-observability",
-  "description": "The Jive resource provider for observability platforms: declares metric, monitor, and log resource types, ID formats, permissions, and operations for connectors to implement.",
-  "version": "0.2.0",
+  "description": "The Jive resource provider for observability platforms: declares metric, monitor, log, and dashboard resource types, ID formats, permissions, and operations for connectors to implement.",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "jive:cicd:get-config": "jive-resource-provider cicd get-config",

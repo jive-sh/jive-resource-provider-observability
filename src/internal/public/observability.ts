@@ -1,15 +1,17 @@
 import { defineResourceProvider, type ComponentName, type ProviderComponentApi } from "jive-abstract-resource-provider";
+import { dashboardResourceType } from "./dashboards";
 import { logResourceType } from "./logs";
 import { metricResourceType } from "./metrics";
 import { monitorResourceType } from "./monitors";
 
-/** Resource provider definition for observability platforms (metrics, monitors, and logs). */
+/** Resource provider definition for observability platforms (metrics, monitors, logs, and dashboards). */
 export const observability = defineResourceProvider({
   kind: "observability",
   resourceTypes: {
     metric: metricResourceType,
     monitor: monitorResourceType,
     log: logResourceType,
+    dashboard: dashboardResourceType,
   },
 });
 

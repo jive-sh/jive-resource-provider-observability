@@ -11,6 +11,9 @@ import {
 } from "jive-abstract-resource-provider";
 import * as providerModule from "./index";
 import {
+  dashboardId,
+  dashboardResource,
+  dashboardSpec,
   logStreamId,
   logIngestEntry,
   metricId,
@@ -19,6 +22,14 @@ import {
   monitorSpec,
   namespaceId,
   observability,
+  type DashboardChanges,
+  type DashboardPanelType,
+  type DashboardResource,
+  type DashboardSpec,
+  type DashboardTimeRange,
+  type DashboardVariable,
+  type DashboardWidget,
+  type DashboardWidgetQuery,
   type LogEntry,
   type LogIngestEntry,
   type LogSeverity,
@@ -185,6 +196,31 @@ describe("logStreamId", () => {
   });
 });
 
+describe("dashboardId", () => {
+  test.each([
+    { label: "Maple public dashboard id", raw: "jive-sh/dash_01HZX42", namespace: "jive-sh", dashboard: "dash_01HZX42" },
+    { label: "dotted slug", raw: "prod/convex.overview-1", namespace: "prod", dashboard: "convex.overview-1" },
+    { label: "maximum length dashboard (128 chars)", raw: `prod/d${"a".repeat(127)}`, namespace: "prod", dashboard: `d${"a".repeat(127)}` },
+  ])("parses and round-trips $label", ({ raw, namespace, dashboard }) => {
+    const parsed = { id: raw, reach: namespace, parts: { namespace, dashboard } };
+    expect(dashboardId.parseId(raw)).toEqual(Option.some(parsed));
+    expect(dashboardId.fromParts(parsed.parts)).toEqual(Option.some(parsed));
+    expect(isSafeId(parsed)).toBe(true);
+  });
+
+  test.each([
+    { label: "uppercase namespace", raw: "Prod/dash_1" },
+    { label: "leading underscore", raw: "prod/_dash" },
+    { label: "leading dot", raw: "prod/.dash" },
+    { label: "exceeds max length (129 chars)", raw: `prod/d${"a".repeat(128)}` },
+    { label: "single segment", raw: "prod" },
+    { label: "three segments", raw: "prod/dash/extra" },
+    ...UNSAFE_SINGLE_SEGMENTS.map(({ label, value }) => ({ label: `unsafe dashboard: ${label}`, raw: `prod/${value}` })),
+  ])("rejects $label", ({ raw }) => {
+    expect(dashboardId.parseId(raw)).toEqual(Option.none());
+  });
+});
+
 describe("resource type gate hooks", () => {
   test("metric refuses explicit create and lists by namespace", () => {
     const { metric } = observability.resourceTypes;
@@ -237,6 +273,56 @@ describe("resource type gate hooks", () => {
     const api = { id: "prod/api", reach: "prod", parts: { namespace: "prod", stream: "api" } };
     expect(log.idAfterChanges(api, {})).toBe("unchanged");
   });
+
+  test("dashboard creates and lists in namespace while preserving human-readable names", () => {
+    const { dashboard } = observability.resourceTypes;
+    const spec: DashboardSpec = {
+      namespace: "prod",
+      name: "Jive Observability",
+      description: "Convex deployments, CI steps, and workflow timings",
+      tags: ["jive-observability"],
+      timeRange: { type: "relative", value: "24h" },
+      refreshIntervalSeconds: 60,
+      sections: [{ id: "sec-convex", title: "Convex Deployments", tabs: [{ id: "tab-usage", title: "Usage" }] }],
+      variables: [
+        {
+          type: "metric",
+          name: "deployment",
+          label: "Deployment",
+          includeAll: true,
+          metricType: "gauge",
+          metricNames: ["jive.convex.database_io_gb.monthly_total"],
+          attributeKey: "deployment",
+        },
+      ],
+      widgets: [
+        {
+          id: "w-db-io",
+          title: "Convex Database I/O Rate",
+          panelType: "line",
+          unit: "GB/h",
+          sectionId: "sec-convex",
+          tabId: "tab-usage",
+          layout: { x: 0, y: 0, w: 6, h: 6 },
+          query: {
+            kind: "metric",
+            metric: "jive.convex.database_io_gb.rate_per_hour",
+            aggregation: "max",
+            metricType: "gauge",
+            groupBy: ["deployment"],
+          },
+        },
+      ],
+    };
+    expect(dashboard.createdIn.readId(spec)).toEqual(Option.some(prod));
+    expect(dashboard.createdIn.write(spec, prod)).toEqual(spec);
+
+    const listedIn = placeListed(dashboard.listedIn);
+    expect(listedIn.readId({ namespace: "prod" })).toEqual(Option.some(prod));
+    expect(listedIn.write({ namespace: "other" }, prod)).toEqual({ namespace: "prod" });
+    const dashOne = { id: "prod/dash_1", reach: "prod", parts: { namespace: "prod", dashboard: "dash_1" } };
+    expect(dashboard.idAfterChanges(dashOne, { name: "Renamed Dashboard" })).toBe("unchanged");
+  });
 });
 
 describe("jive-abstract-resource-provider contract validation", () => {
@@ -250,6 +336,7 @@ describe("jive-abstract-resource-provider contract validation", () => {
       { name: "metric", module: "metrics", idParts: Option.some(["namespace", "name"]) },
       { name: "monitor", module: "monitors", idParts: Option.some(["namespace", "monitor"]) },
       { name: "log", module: "logs", idParts: Option.some(["namespace", "stream"]) },
+      { name: "dashboard", module: "dashboards", idParts: Option.some(["namespace", "dashboard"]) },
     ]);
     const operations = manifest.resourceTypes.flatMap(({ operations }) => operations);
     expect(operations.filter(({ authorizeAt }) => Option.isSome(authorizeAt)).map(({ name }) => name)).toEqual(["ingestBatch"]);
@@ -270,10 +357,11 @@ describe("ObservabilityComponentApi and exported types", () => {
     type StandardFunction = "create" | "get" | "list" | "update" | "remove";
     type Refused = { status: "refused"; reason: string };
 
-    expectTypeOf<keyof Api>().toEqualTypeOf<"connection" | "metrics" | "monitors" | "logs">();
+    expectTypeOf<keyof Api>().toEqualTypeOf<"connection" | "metrics" | "monitors" | "logs" | "dashboards">();
     expectTypeOf<keyof Api["metrics"]>().toEqualTypeOf<StandardFunction | "ingest" | "ingestBatch" | "query">();
     expectTypeOf<keyof Api["monitors"]>().toEqualTypeOf<StandardFunction | "status" | "mute" | "unmute">();
     expectTypeOf<keyof Api["logs"]>().toEqualTypeOf<StandardFunction | "ingest" | "query">();
+    expectTypeOf<keyof Api["dashboards"]>().toEqualTypeOf<StandardFunction>();
 
     expectTypeOf<MetricKind>().toEqualTypeOf<"gauge" | "counter" | "histogram">();
     expectTypeOf<MetricAggregation>().toEqualTypeOf<"avg" | "sum" | "min" | "max" | "count" | "p95" | "p99">();
@@ -288,6 +376,8 @@ describe("ObservabilityComponentApi and exported types", () => {
 
     expectTypeOf<FunctionArgs<Api["monitors"]["create"]>["spec"]>().toEqualTypeOf<MonitorSpec>();
     expectTypeOf<FunctionArgs<Api["monitors"]["update"]>["changes"]>().toEqualTypeOf<MonitorChanges>();
+    expectTypeOf<FunctionArgs<Api["dashboards"]["create"]>["spec"]>().toEqualTypeOf<DashboardSpec>();
+    expectTypeOf<FunctionArgs<Api["dashboards"]["update"]>["changes"]>().toEqualTypeOf<DashboardChanges>();
     expectTypeOf<FunctionReturnType<Api["monitors"]["mute"]>>().toEqualTypeOf<{ status: "muted"; silenceId: string; mutedUntil: number } | Refused>();
     expectTypeOf<FunctionReturnType<Api["monitors"]["unmute"]>>().toEqualTypeOf<{ status: "unmuted" } | Refused>();
     expectTypeOf<FunctionArgs<Api["logs"]["ingest"]>["entries"]>().toEqualTypeOf<Array<LogIngestEntry>>();
@@ -333,6 +423,40 @@ describe("ObservabilityComponentApi and exported types", () => {
       namespace: "prod",
       stream: "api",
     };
+    const metricQuery: DashboardWidgetQuery = {
+      kind: "metric",
+      metric: "jive.convex.database_io_gb.rate_per_hour",
+      aggregation: "max",
+      groupBy: ["deployment"],
+    };
+    const dashboardQueries: ReadonlyArray<DashboardWidgetQuery> = [
+      metricQuery,
+      { kind: "log", search: "error", severity: "error" },
+      { kind: "promql", query: "sum by (deployment) (jive_convex_database_io_gb_monthly_total)" },
+      { kind: "raw", expression: "SELECT 1" },
+      { kind: "static", markdown: "## Overview" },
+    ];
+    const dashboardVariables: ReadonlyArray<DashboardVariable> = [
+      { type: "metric", name: "deployment", metricType: "gauge", metricNames: ["jive.convex.database_io_gb.monthly_total"], attributeKey: "deployment" },
+      { type: "promql", name: "repo", labelName: "repo" },
+      { type: "custom", name: "env", options: [{ value: "prod", label: "Production" }] },
+    ];
+    const samplePanel: DashboardPanelType = "line";
+    const sampleRange: DashboardTimeRange = { type: "relative", value: "24h" };
+    const sampleWidget: DashboardWidget = {
+      id: "w-1",
+      title: "Database I/O",
+      panelType: samplePanel,
+      layout: { x: 0, y: 0, w: 6, h: 6 },
+      query: metricQuery,
+    };
+    expect(dashboardSpec.fields.timeRange.isOptional).toBe("optional");
+    expect(dashboardResource.fields.version.isOptional).toBe("required");
+    expectTypeOf<DashboardResource["version"]>().toEqualTypeOf<number>();
+    expect(dashboardQueries).toHaveLength(5);
+    expect(dashboardVariables).toHaveLength(3);
+    expect(sampleRange.type).toBe("relative");
+    expect(sampleWidget.panelType).toBe("line");
     expect(samplePoint.value).toBe(42.5);
     expect(sampleMetricResource.kind).toBe("gauge");
     expect(sampleLogStream.stream).toBe("api");
@@ -340,10 +464,11 @@ describe("ObservabilityComponentApi and exported types", () => {
 });
 
 describe("what a grant on an observability platform is checked against", () => {
-  const { metric, monitor, log } = observability.resourceTypes;
+  const { metric, monitor, log, dashboard } = observability.resourceTypes;
   const metricListedIn = placeListed(metric.listedIn);
   const monitorListedIn = placeListed(monitor.listedIn);
   const logListedIn = placeListed(log.listedIn);
+  const dashboardListedIn = placeListed(dashboard.listedIn);
   const newMonitor: MonitorSpec = {
     namespace: "prod",
     name: "High error rate",
@@ -353,25 +478,36 @@ describe("what a grant on an observability platform is checked against", () => {
     operator: "gt",
     windowSeconds: 60,
   };
+  const newDashboard: DashboardSpec = {
+    namespace: "prod",
+    name: "Overview",
+    widgets: [],
+  };
 
   test.each(UNSAFE_SINGLE_SEGMENTS)("a namespace that is a $label is refused, wherever it says which one is meant", ({ value }) => {
     expect(monitor.createdIn.readId({ ...newMonitor, namespace: value })).toEqual(Option.none());
+    expect(dashboard.createdIn.readId({ ...newDashboard, namespace: value })).toEqual(Option.none());
     expect(monitorListedIn.readId({ namespace: value })).toEqual(Option.none());
     expect(metricListedIn.readId({ namespace: value })).toEqual(Option.none());
     expect(logListedIn.readId({ namespace: value })).toEqual(Option.none());
+    expect(dashboardListedIn.readId({ namespace: value })).toEqual(Option.none());
   });
 
-  test.each(UNSAFE_SINGLE_SEGMENTS)("a monitor's or a log stream's id is made of no part that is a $label", ({ value }) => {
+  test.each(UNSAFE_SINGLE_SEGMENTS)("a monitor's, dashboard's, or log stream's id is made of no part that is a $label", ({ value }) => {
     expect(monitorId.fromParts({ namespace: value, monitor: "errors" })).toEqual(Option.none());
     expect(monitorId.fromParts({ namespace: "prod", monitor: value })).toEqual(Option.none());
     expect(logStreamId.fromParts({ namespace: value, stream: "api" })).toEqual(Option.none());
     expect(logStreamId.fromParts({ namespace: "prod", stream: value })).toEqual(Option.none());
+    expect(dashboardId.fromParts({ namespace: value, dashboard: "dash_1" })).toEqual(Option.none());
+    expect(dashboardId.fromParts({ namespace: "prod", dashboard: value })).toEqual(Option.none());
   });
 
-  test("a monitor is created in, and every type is listed under, the namespace that was checked", () => {
+  test("a monitor or dashboard is created in, and every type is listed under, the namespace that was checked", () => {
     expect(monitor.createdIn.id).toBe(namespaceId);
     expect(monitor.createdIn.write({ ...newMonitor, namespace: "other" }, prod)).toEqual(newMonitor);
-    for (const listedIn of [metricListedIn, monitorListedIn, logListedIn]) {
+    expect(dashboard.createdIn.id).toBe(namespaceId);
+    expect(dashboard.createdIn.write({ ...newDashboard, namespace: "other" }, prod)).toEqual(newDashboard);
+    for (const listedIn of [metricListedIn, monitorListedIn, logListedIn, dashboardListedIn]) {
       expect(listedIn.id).toBe(namespaceId);
       expect(listedIn.write({ namespace: "other" }, prod)).toEqual({ namespace: "prod" });
     }
@@ -387,6 +523,9 @@ describe("what a grant on an observability platform is checked against", () => {
     expect(log.id).toBe(logStreamId);
     expect(log.permissions).toEqual(["read", "ingest"]);
     expect(log.requires).toEqual({ create: "ingest", get: "read", list: "read", update: "ingest", remove: "ingest" });
+    expect(dashboard.id).toBe(dashboardId);
+    expect(dashboard.permissions).toEqual(["read", "write"]);
+    expect(dashboard.requires).toEqual({ create: "write", get: "read", list: "read", update: "write", remove: "write" });
   });
 
   test("each operation needs its permission, and only a batch is decided on the namespace its metrics are made in", () => {

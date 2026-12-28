@@ -1,7 +1,7 @@
 # jive-resource-provider-observability
 
-The Jive resource provider for observability platforms. It declares the `metric`, `monitor`, and `log` resource types,
-their ID formats, permissions, and custom operations using
+The Jive resource provider for observability platforms. It declares the `metric`, `monitor`, `log`, and `dashboard`
+resource types, their ID formats, permissions, and custom operations using
 [`jive-abstract-resource-provider`](https://www.npmjs.com/package/jive-abstract-resource-provider), and connectors such
 as `jive-connector-maple` implement it against `ObservabilityComponentApi`.
 
@@ -12,6 +12,7 @@ as `jive-connector-maple` implement it against `ObservabilityComponentApi`.
 | `metric` | `metrics` | `<namespace>/<name>` | `read`, `ingest` | `ingest`, `ingestBatch`, `query` |
 | `monitor` | `monitors` | `<namespace>/<monitor>` | `read`, `write` | `status`, `mute`, `unmute` |
 | `log` | `logs` | `<namespace>/<stream>` | `read`, `ingest` | `ingest`, `query` |
+| `dashboard` | `dashboards` | `<namespace>/<dashboard>` | `read`, `write` | — |
 
 ### ID formats
 
@@ -21,6 +22,7 @@ All IDs are case-sensitive (`ignoresCase: false`) and use `namespace` as their r
 - `metricId`: `<namespace>/<name>` (`name`: `^[A-Za-z][A-Za-z0-9._-]{0,199}$`)
 - `monitorId`: `<namespace>/<monitor>` (`monitor`: `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 - `logStreamId`: `<namespace>/<stream>` (`stream`: `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+- `dashboardId`: `<namespace>/<dashboard>` (`dashboard`: `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 ### Resource semantics
 
@@ -33,6 +35,9 @@ All IDs are case-sensitive (`ignoresCase: false`) and use `namespace` as their r
   settings, and `status`, `mute`, and `unmute` operations.
 - **Logs (`log`)**: Created implicitly on ingest (`createdIn.readId` answers none). `ingest` appends structured entries
   (`debug`, `info`, `warn`, `error`, `fatal`) to a log stream; `query` searches and paginates entries with a cursor.
+- **Dashboards (`dashboard`)**: Full CRUD lifecycle scoped by `namespaceId` (`createdIn` and `listedIn`) with relative
+  or absolute time ranges, auto-refresh intervals, collapsible/tabbed sections, query/PromQL/custom variables, typed
+  widgets (`metric`, `log`, `promql`, `raw`, or `static` markdown), and optimistic concurrency via `expectedVersion`.
 
 ## Usage
 
