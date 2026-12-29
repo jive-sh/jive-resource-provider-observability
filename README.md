@@ -55,7 +55,7 @@ Connectors declare `providers: [observability]` and check their generated Convex
 
 ```sh
 bun install
-bun run jive:cicd:get-config
+bun run jive:cicd:build:plan
 bun run jive:cicd:build
 bun run jive:cicd:audit
 bun run validate
