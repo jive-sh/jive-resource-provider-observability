@@ -51,6 +51,10 @@ export const logResourceType = defineResourceType({
   },
   idAfterChanges: () => "unchanged",
   permissions: ["read", "ingest"],
+  permissionCapabilities: {
+    read: ["Read log stream details and list log streams in a namespace", "Search and query structured log entries"],
+    ingest: ["Ingest structured log entries into a log stream", "Update and remove log streams"],
+  },
   requires: {
     create: "ingest",
     get: "read",

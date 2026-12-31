@@ -75,6 +75,10 @@ export const metricResourceType = defineResourceType({
   },
   idAfterChanges: () => "unchanged",
   permissions: ["read", "ingest"],
+  permissionCapabilities: {
+    read: ["Read metric details and list metrics in a namespace", "Query aggregated time-series metric data"],
+    ingest: ["Ingest samples into a metric", "Ingest batches of metrics into a namespace", "Update and remove metrics"],
+  },
   requires: {
     create: "ingest",
     get: "read",

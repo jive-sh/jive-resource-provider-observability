@@ -41,6 +41,9 @@ All IDs are case-sensitive (`ignoresCase: false`) and use `namespace` as their r
   `raw` queries for non-timeseries panels such as `hbar`, `stat`, or `table`), and optimistic concurrency via
   `expectedVersion`.
 
+Every resource type also declares `permissionCapabilities`: concise, plain-English bullet points for each permission
+describing the actions it grants, published in the provider manifest for grant review and inspection.
+
 ## Usage
 
 ```ts

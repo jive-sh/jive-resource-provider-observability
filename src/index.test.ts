@@ -340,10 +340,22 @@ describe("jive-abstract-resource-provider contract validation", () => {
       { name: "log", module: "logs", idParts: Option.some(["namespace", "stream"]) },
       { name: "dashboard", module: "dashboards", idParts: Option.some(["namespace", "dashboard"]) },
     ]);
+    expect(manifest.resourceTypes.map(({ name, permissionCapabilities }) => ({ name, permissionCapabilities }))).toEqual([
+      { name: "metric", permissionCapabilities: Option.some(observability.resourceTypes.metric.permissionCapabilities) },
+      { name: "monitor", permissionCapabilities: Option.some(observability.resourceTypes.monitor.permissionCapabilities) },
+      { name: "log", permissionCapabilities: Option.some(observability.resourceTypes.log.permissionCapabilities) },
+      { name: "dashboard", permissionCapabilities: Option.some(observability.resourceTypes.dashboard.permissionCapabilities) },
+    ]);
     const operations = manifest.resourceTypes.flatMap(({ operations }) => operations);
     expect(operations.filter(({ authorizeAt }) => Option.isSome(authorizeAt)).map(({ name }) => name)).toEqual(["ingestBatch"]);
 
     const published = Schema.encodeSync(ResourceProviderManifestSchema)(manifest);
+    expect(published.resourceTypes.map((type) => ({ name: type.name, permissionCapabilities: Option.fromUndefinedOr(type.permissionCapabilities) }))).toEqual([
+      { name: "metric", permissionCapabilities: Option.some(observability.resourceTypes.metric.permissionCapabilities) },
+      { name: "monitor", permissionCapabilities: Option.some(observability.resourceTypes.monitor.permissionCapabilities) },
+      { name: "log", permissionCapabilities: Option.some(observability.resourceTypes.log.permissionCapabilities) },
+      { name: "dashboard", permissionCapabilities: Option.some(observability.resourceTypes.dashboard.permissionCapabilities) },
+    ]);
     expect(Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(published)).toEqual(manifest);
   });
 
@@ -537,6 +549,35 @@ describe("what a grant on an observability platform is checked against", () => {
     expect(dashboard.id).toBe(dashboardId);
     expect(dashboard.permissions).toEqual(["read", "write"]);
     expect(dashboard.requires).toEqual({ create: "write", get: "read", list: "read", update: "write", remove: "write" });
+  });
+
+  test("every resource type declares non-empty permissionCapabilities covering all of its permissions", () => {
+    for (const resourceType of Object.values(observability.resourceTypes)) {
+      const capabilities: Readonly<Record<string, ReadonlyArray<string>>> = resourceType.permissionCapabilities;
+      const entries = Object.entries(capabilities);
+      expect(entries.map(([permission]) => permission)).toEqual([...resourceType.permissions]);
+      for (const [, bullets] of entries) {
+        expect(bullets.length).toBeGreaterThan(0);
+        for (const bullet of bullets) expect(bullet.trim().length).toBeGreaterThan(0);
+      }
+    }
+
+    expect(metric.permissionCapabilities).toEqual({
+      read: ["Read metric details and list metrics in a namespace", "Query aggregated time-series metric data"],
+      ingest: ["Ingest samples into a metric", "Ingest batches of metrics into a namespace", "Update and remove metrics"],
+    });
+    expect(monitor.permissionCapabilities).toEqual({
+      read: ["Read monitor configurations and list monitors in a namespace", "Check monitor alert status, trigger times, and silence windows"],
+      write: ["Create and update alert monitors in a namespace", "Mute and unmute monitors to manage silence windows", "Delete monitors"],
+    });
+    expect(log.permissionCapabilities).toEqual({
+      read: ["Read log stream details and list log streams in a namespace", "Search and query structured log entries"],
+      ingest: ["Ingest structured log entries into a log stream", "Update and remove log streams"],
+    });
+    expect(dashboard.permissionCapabilities).toEqual({
+      read: ["Read dashboard layouts, variables, and query widgets", "List dashboards in a namespace"],
+      write: ["Create dashboards in a namespace", "Update dashboard layouts, variables, and query widgets", "Delete dashboards"],
+    });
   });
 
   test("each operation needs its permission, and only a batch is decided on the namespace its metrics are made in", () => {

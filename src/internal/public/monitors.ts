@@ -97,6 +97,10 @@ export const monitorResourceType = defineResourceType({
   },
   idAfterChanges: () => "unchanged",
   permissions: ["read", "write"],
+  permissionCapabilities: {
+    read: ["Read monitor configurations and list monitors in a namespace", "Check monitor alert status, trigger times, and silence windows"],
+    write: ["Create and update alert monitors in a namespace", "Mute and unmute monitors to manage silence windows", "Delete monitors"],
+  },
   requires: {
     create: "write",
     get: "read",

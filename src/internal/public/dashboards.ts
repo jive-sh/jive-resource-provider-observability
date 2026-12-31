@@ -237,6 +237,10 @@ export const dashboardResourceType = defineResourceType({
   },
   idAfterChanges: () => "unchanged",
   permissions: ["read", "write"],
+  permissionCapabilities: {
+    read: ["Read dashboard layouts, variables, and query widgets", "List dashboards in a namespace"],
+    write: ["Create dashboards in a namespace", "Update dashboard layouts, variables, and query widgets", "Delete dashboards"],
+  },
   requires: {
     create: "write",
     get: "read",
