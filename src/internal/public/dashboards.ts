@@ -73,6 +73,7 @@ export const dashboardPromqlQuery = v.object({
   query: v.string(),
   legendFormat: v.optional(v.string()),
   minStepSeconds: v.optional(v.number()),
+  displayType: v.optional(v.string()),
 });
 export type DashboardPromqlQuery = Infer<typeof dashboardPromqlQuery>;
 

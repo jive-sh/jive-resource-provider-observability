@@ -37,7 +37,9 @@ All IDs are case-sensitive (`ignoresCase: false`) and use `namespace` as their r
   (`debug`, `info`, `warn`, `error`, `fatal`) to a log stream; `query` searches and paginates entries with a cursor.
 - **Dashboards (`dashboard`)**: Full CRUD lifecycle scoped by `namespaceId` (`createdIn` and `listedIn`) with relative
   or absolute time ranges, auto-refresh intervals, collapsible/tabbed sections, query/PromQL/custom variables, typed
-  widgets (`metric`, `log`, `promql`, `raw`, or `static` markdown), and optimistic concurrency via `expectedVersion`.
+  widgets (`metric`, `log`, `promql`, `raw`, or `static` markdown, with optional `displayType` hints on `promql` and
+  `raw` queries for non-timeseries panels such as `hbar`, `stat`, or `table`), and optimistic concurrency via
+  `expectedVersion`.
 
 ## Usage
 

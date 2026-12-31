@@ -12,6 +12,7 @@ import {
 import * as providerModule from "./index";
 import {
   dashboardId,
+  dashboardPromqlQuery,
   dashboardResource,
   dashboardSpec,
   logStreamId,
@@ -24,6 +25,7 @@ import {
   observability,
   type DashboardChanges,
   type DashboardPanelType,
+  type DashboardPromqlQuery,
   type DashboardResource,
   type DashboardSpec,
   type DashboardTimeRange,
@@ -429,11 +431,19 @@ describe("ObservabilityComponentApi and exported types", () => {
       aggregation: "max",
       groupBy: ["deployment"],
     };
+    const promqlQuery: DashboardPromqlQuery = {
+      kind: "promql",
+      query: "sum by (deployment) (jive_convex_database_io_gb_monthly_total)",
+      legendFormat: "{{deployment}}",
+      minStepSeconds: 60,
+      displayType: "hbar",
+    };
     const dashboardQueries: ReadonlyArray<DashboardWidgetQuery> = [
       metricQuery,
       { kind: "log", search: "error", severity: "error" },
       { kind: "promql", query: "sum by (deployment) (jive_convex_database_io_gb_monthly_total)" },
-      { kind: "raw", expression: "SELECT 1" },
+      promqlQuery,
+      { kind: "raw", expression: "SELECT 1", displayType: "table" },
       { kind: "static", markdown: "## Overview" },
     ];
     const dashboardVariables: ReadonlyArray<DashboardVariable> = [
@@ -451,9 +461,10 @@ describe("ObservabilityComponentApi and exported types", () => {
       query: metricQuery,
     };
     expect(dashboardSpec.fields.timeRange.isOptional).toBe("optional");
+    expect(dashboardPromqlQuery.fields.displayType.isOptional).toBe("optional");
     expect(dashboardResource.fields.version.isOptional).toBe("required");
     expectTypeOf<DashboardResource["version"]>().toEqualTypeOf<number>();
-    expect(dashboardQueries).toHaveLength(5);
+    expect(dashboardQueries).toHaveLength(6);
     expect(dashboardVariables).toHaveLength(3);
     expect(sampleRange.type).toBe("relative");
     expect(sampleWidget.panelType).toBe("line");
