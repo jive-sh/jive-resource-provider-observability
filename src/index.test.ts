@@ -503,17 +503,31 @@ describe("ObservabilityComponentApi and exported types", () => {
     expectTypeOf<FunctionArgs<Api["logs"]["ingest"]>["entries"]>().toEqualTypeOf<Array<LogIngestEntry>>();
     expectTypeOf<FunctionArgs<Api["traces"]["ingestBatch"]>["spans"]>().toEqualTypeOf<Array<TraceSpanIngest>>();
     expectTypeOf<FunctionReturnType<Api["traces"]["ingestBatch"]>>().toEqualTypeOf<{ status: "accepted"; count: number } | Refused>();
+    const traceQueryArgs = observability.resourceTypes.trace.operations.query.args;
+    expect(Object.entries(traceQueryArgs).map(([field, validator]) => [field, validator.isOptional])).toEqual([
+      ["from", "required"],
+      ["to", "required"],
+      ["traceId", "optional"],
+      ["serviceName", "optional"],
+      ["name", "optional"],
+      ["statusCode", "optional"],
+      ["hasError", "optional"],
+      ["minDurationMs", "optional"],
+      ["maxDurationMs", "optional"],
+      ["limit", "optional"],
+      ["cursor", "optional"],
+    ]);
     expectTypeOf<FunctionArgs<Api["traces"]["query"]>["from"]>().toEqualTypeOf<number>();
     expectTypeOf<FunctionArgs<Api["traces"]["query"]>["to"]>().toEqualTypeOf<number>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["traceId"]>().toEqualTypeOf<string | undefined>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["serviceName"]>().toEqualTypeOf<string | undefined>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["name"]>().toEqualTypeOf<string | undefined>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["statusCode"]>().toEqualTypeOf<SpanStatusCode | undefined>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["hasError"]>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["minDurationMs"]>().toEqualTypeOf<number | undefined>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["maxDurationMs"]>().toEqualTypeOf<number | undefined>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["limit"]>().toEqualTypeOf<number | undefined>();
-    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["cursor"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["traceId"]>>().toEqualTypeOf<string>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["serviceName"]>>().toEqualTypeOf<string>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["name"]>>().toEqualTypeOf<string>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["statusCode"]>>().toEqualTypeOf<SpanStatusCode>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["hasError"]>>().toEqualTypeOf<boolean>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["minDurationMs"]>>().toEqualTypeOf<number>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["maxDurationMs"]>>().toEqualTypeOf<number>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["limit"]>>().toEqualTypeOf<number>();
+    expectTypeOf<NonNullable<FunctionArgs<Api["traces"]["query"]>["cursor"]>>().toEqualTypeOf<string>();
 
     // What has no value yet is null where it crosses Convex: a monitor that never triggered or isn't muted, a last page.
     const monitorStatus = observability.resourceTypes.monitor.operations.status.returns;
@@ -645,7 +659,7 @@ describe("ObservabilityComponentApi and exported types", () => {
     const sampleSpan: TraceSpan = {
       traceId: sampleSpanIngest.traceId,
       spanId: sampleSpanIngest.spanId,
-      parentSpanId: null,
+      parentSpanId: "00f067aa0ba902b6",
       name: sampleSpanIngest.name,
       kind: sampleSpanIngest.kind,
       startTime: sampleSpanIngest.startTime,
