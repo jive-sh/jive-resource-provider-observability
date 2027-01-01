@@ -15,14 +15,21 @@ import {
   dashboardPromqlQuery,
   dashboardResource,
   dashboardSpec,
-  logStreamId,
+  isOtlpSpanId,
+  isOtlpTraceId,
   logIngestEntry,
+  logStreamId,
   metricId,
   monitorId,
   monitorResource,
   monitorSpec,
   namespaceId,
   observability,
+  spanEvent,
+  traceId,
+  traceResource,
+  traceSpan,
+  traceSpanIngest,
   type DashboardChanges,
   type DashboardPanelType,
   type DashboardPromqlQuery,
@@ -51,6 +58,13 @@ import {
   type MonitorSpec,
   type MonitorState,
   type ObservabilityComponentApi,
+  type SpanEvent,
+  type SpanKind,
+  type SpanStatus,
+  type SpanStatusCode,
+  type TraceResource,
+  type TraceSpan,
+  type TraceSpanIngest,
 } from "./index";
 
 /** What a listing under a parent is decided on. */
@@ -223,6 +237,71 @@ describe("dashboardId", () => {
   });
 });
 
+describe("traceId", () => {
+  test.each([
+    {
+      label: "OTLP 32-hex trace id",
+      raw: "prod/4bf92f3577b34da6a3ce929d0e0e4736",
+      namespace: "prod",
+      trace: "4bf92f3577b34da6a3ce929d0e0e4736",
+    },
+    { label: "dotted service/trace identifier", raw: "prod/checkout.trace-01", namespace: "prod", trace: "checkout.trace-01" },
+    { label: "case preserved in trace", raw: "prod/Trace_01HZX", namespace: "prod", trace: "Trace_01HZX" },
+    { label: "maximum length trace (128 chars)", raw: `prod/t${"a".repeat(127)}`, namespace: "prod", trace: `t${"a".repeat(127)}` },
+  ])("parses, preserves case, and round-trips $label", ({ raw, namespace, trace }) => {
+    const parsed = { id: raw, reach: namespace, parts: { namespace, trace } };
+    expect(traceId.parseId(raw)).toEqual(Option.some(parsed));
+    expect(traceId.fromParts(parsed.parts)).toEqual(Option.some(parsed));
+    expect(isSafeId(parsed)).toBe(true);
+  });
+
+  test("treats trace identifiers differing in case as distinct IDs", () => {
+    const idAndReach = (text: string) => Option.map(traceId.parseId(text), ({ id, reach }) => ({ id, reach }));
+    expect(idAndReach("prod/trace_01")).toEqual(Option.some({ id: "prod/trace_01", reach: "prod" }));
+    expect(idAndReach("prod/Trace_01")).toEqual(Option.some({ id: "prod/Trace_01", reach: "prod" }));
+  });
+
+  test.each([
+    { label: "uppercase namespace", raw: "Prod/4bf92f3577b34da6a3ce929d0e0e4736" },
+    { label: "leading underscore", raw: "prod/_trace" },
+    { label: "leading dot", raw: "prod/.trace" },
+    { label: "leading hyphen", raw: "prod/-trace" },
+    { label: "exceeds max length (129 chars)", raw: `prod/t${"a".repeat(128)}` },
+    { label: "single segment", raw: "prod" },
+    { label: "three segments", raw: "prod/trace/extra" },
+    { label: "empty leading segment", raw: "/4bf92f3577b34da6a3ce929d0e0e4736" },
+    { label: "empty trailing segment", raw: "prod/" },
+    { label: "double slash", raw: "prod//4bf92f3577b34da6a3ce929d0e0e4736" },
+    ...UNSAFE_SINGLE_SEGMENTS.map(({ label, value }) => ({ label: `unsafe trace: ${label}`, raw: `prod/${value}` })),
+  ])("rejects $label", ({ raw }) => {
+    expect(traceId.parseId(raw)).toEqual(Option.none());
+  });
+});
+
+describe("OTLP hex ID helpers", () => {
+  test("isOtlpTraceId accepts valid 32-char lowercase non-zero hex and rejects invalid values", () => {
+    expect(isOtlpTraceId("4bf92f3577b34da6a3ce929d0e0e4736")).toBe(true);
+    expect(isOtlpTraceId("00000000000000000000000000000001")).toBe(true);
+    expect(isOtlpTraceId("00000000000000000000000000000000")).toBe(false);
+    expect(isOtlpTraceId("4BF92F3577B34DA6A3CE929D0E0E4736")).toBe(false);
+    expect(isOtlpTraceId("4bf92f3577b34da6")).toBe(false);
+    expect(isOtlpTraceId("4bf92f3577b34da6a3ce929d0e0e4736a")).toBe(false);
+    expect(isOtlpTraceId("4bf92f3577b34da6a3ce929d0e0e473g")).toBe(false);
+    expect(isOtlpTraceId("")).toBe(false);
+  });
+
+  test("isOtlpSpanId accepts valid 16-char lowercase non-zero hex and rejects invalid values", () => {
+    expect(isOtlpSpanId("00f067aa0ba902b7")).toBe(true);
+    expect(isOtlpSpanId("0000000000000001")).toBe(true);
+    expect(isOtlpSpanId("0000000000000000")).toBe(false);
+    expect(isOtlpSpanId("00F067AA0BA902B7")).toBe(false);
+    expect(isOtlpSpanId("00f067aa")).toBe(false);
+    expect(isOtlpSpanId("00f067aa0ba902b70")).toBe(false);
+    expect(isOtlpSpanId("00f067aa0ba902bz")).toBe(false);
+    expect(isOtlpSpanId("")).toBe(false);
+  });
+});
+
 describe("resource type gate hooks", () => {
   test("metric refuses explicit create and lists by namespace", () => {
     const { metric } = observability.resourceTypes;
@@ -325,6 +404,24 @@ describe("resource type gate hooks", () => {
     const dashOne = { id: "prod/dash_1", reach: "prod", parts: { namespace: "prod", dashboard: "dash_1" } };
     expect(dashboard.idAfterChanges(dashOne, { name: "Renamed Dashboard" })).toBe("unchanged");
   });
+
+  test("trace refuses explicit create and lists by namespace", () => {
+    const { trace } = observability.resourceTypes;
+    expect(trace.createdIn.id).toBe(namespaceId);
+    expect(trace.createdIn.readId({})).toEqual(Option.none());
+    expect(trace.createdIn.write({}, prod)).toEqual({});
+
+    const listedIn = placeListed(trace.listedIn);
+    expect(listedIn.readId({ namespace: "prod" })).toEqual(Option.some(prod));
+    expect(listedIn.write({ namespace: "other" }, prod)).toEqual({ namespace: "prod" });
+    expect(listedIn.readId({ namespace: "prod/sub" })).toEqual(Option.none());
+    const sampleTrace = {
+      id: "prod/4bf92f3577b34da6a3ce929d0e0e4736",
+      reach: "prod",
+      parts: { namespace: "prod", trace: "4bf92f3577b34da6a3ce929d0e0e4736" },
+    };
+    expect(trace.idAfterChanges(sampleTrace, {})).toBe("unchanged");
+  });
 });
 
 describe("jive-abstract-resource-provider contract validation", () => {
@@ -339,15 +436,20 @@ describe("jive-abstract-resource-provider contract validation", () => {
       { name: "monitor", module: "monitors", idParts: Option.some(["namespace", "monitor"]) },
       { name: "log", module: "logs", idParts: Option.some(["namespace", "stream"]) },
       { name: "dashboard", module: "dashboards", idParts: Option.some(["namespace", "dashboard"]) },
+      { name: "trace", module: "traces", idParts: Option.some(["namespace", "trace"]) },
     ]);
     expect(manifest.resourceTypes.map(({ name, permissionCapabilities }) => ({ name, permissionCapabilities }))).toEqual([
       { name: "metric", permissionCapabilities: Option.some(observability.resourceTypes.metric.permissionCapabilities) },
       { name: "monitor", permissionCapabilities: Option.some(observability.resourceTypes.monitor.permissionCapabilities) },
       { name: "log", permissionCapabilities: Option.some(observability.resourceTypes.log.permissionCapabilities) },
       { name: "dashboard", permissionCapabilities: Option.some(observability.resourceTypes.dashboard.permissionCapabilities) },
+      { name: "trace", permissionCapabilities: Option.some(observability.resourceTypes.trace.permissionCapabilities) },
     ]);
-    const operations = manifest.resourceTypes.flatMap(({ operations }) => operations);
-    expect(operations.filter(({ authorizeAt }) => Option.isSome(authorizeAt)).map(({ name }) => name)).toEqual(["ingestBatch"]);
+    expect(
+      manifest.resourceTypes.flatMap(({ name: typeName, operations }) =>
+        operations.filter(({ authorizeAt }) => Option.isSome(authorizeAt)).map(({ name }) => `${typeName}.${name}`),
+      ),
+    ).toEqual(["metric.ingestBatch", "trace.ingestBatch", "trace.query"]);
 
     const published = Schema.encodeSync(ResourceProviderManifestSchema)(manifest);
     expect(published.resourceTypes.map((type) => ({ name: type.name, permissionCapabilities: Option.fromUndefinedOr(type.permissionCapabilities) }))).toEqual([
@@ -355,6 +457,7 @@ describe("jive-abstract-resource-provider contract validation", () => {
       { name: "monitor", permissionCapabilities: Option.some(observability.resourceTypes.monitor.permissionCapabilities) },
       { name: "log", permissionCapabilities: Option.some(observability.resourceTypes.log.permissionCapabilities) },
       { name: "dashboard", permissionCapabilities: Option.some(observability.resourceTypes.dashboard.permissionCapabilities) },
+      { name: "trace", permissionCapabilities: Option.some(observability.resourceTypes.trace.permissionCapabilities) },
     ]);
     expect(Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(published)).toEqual(manifest);
   });
@@ -371,11 +474,12 @@ describe("ObservabilityComponentApi and exported types", () => {
     type StandardFunction = "create" | "get" | "list" | "update" | "remove";
     type Refused = { status: "refused"; reason: string };
 
-    expectTypeOf<keyof Api>().toEqualTypeOf<"connection" | "metrics" | "monitors" | "logs" | "dashboards">();
+    expectTypeOf<keyof Api>().toEqualTypeOf<"connection" | "metrics" | "monitors" | "logs" | "dashboards" | "traces">();
     expectTypeOf<keyof Api["metrics"]>().toEqualTypeOf<StandardFunction | "ingest" | "ingestBatch" | "query">();
     expectTypeOf<keyof Api["monitors"]>().toEqualTypeOf<StandardFunction | "status" | "mute" | "unmute">();
     expectTypeOf<keyof Api["logs"]>().toEqualTypeOf<StandardFunction | "ingest" | "query">();
     expectTypeOf<keyof Api["dashboards"]>().toEqualTypeOf<StandardFunction>();
+    expectTypeOf<keyof Api["traces"]>().toEqualTypeOf<StandardFunction | "ingestBatch" | "query">();
 
     expectTypeOf<MetricKind>().toEqualTypeOf<"gauge" | "counter" | "histogram">();
     expectTypeOf<MetricAggregation>().toEqualTypeOf<"avg" | "sum" | "min" | "max" | "count" | "p95" | "p99">();
@@ -383,6 +487,8 @@ describe("ObservabilityComponentApi and exported types", () => {
     expectTypeOf<MonitorOperator>().toEqualTypeOf<"gt" | "gte" | "lt" | "lte">();
     expectTypeOf<MonitorSeverity>().toEqualTypeOf<"warning" | "critical">();
     expectTypeOf<MonitorState>().toEqualTypeOf<"ok" | "warn" | "alert" | "noData">();
+    expectTypeOf<SpanKind>().toEqualTypeOf<"internal" | "server" | "client" | "producer" | "consumer">();
+    expectTypeOf<SpanStatusCode>().toEqualTypeOf<"unset" | "ok" | "error">();
 
     expectTypeOf<FunctionArgs<Api["metrics"]["ingest"]>["samples"]>().toEqualTypeOf<Array<MetricSample>>();
     expectTypeOf<FunctionArgs<Api["metrics"]["ingestBatch"]>["metrics"]>().toEqualTypeOf<Array<MetricBatchItem>>();
@@ -395,6 +501,19 @@ describe("ObservabilityComponentApi and exported types", () => {
     expectTypeOf<FunctionReturnType<Api["monitors"]["mute"]>>().toEqualTypeOf<{ status: "muted"; silenceId: string; mutedUntil: number } | Refused>();
     expectTypeOf<FunctionReturnType<Api["monitors"]["unmute"]>>().toEqualTypeOf<{ status: "unmuted" } | Refused>();
     expectTypeOf<FunctionArgs<Api["logs"]["ingest"]>["entries"]>().toEqualTypeOf<Array<LogIngestEntry>>();
+    expectTypeOf<FunctionArgs<Api["traces"]["ingestBatch"]>["spans"]>().toEqualTypeOf<Array<TraceSpanIngest>>();
+    expectTypeOf<FunctionReturnType<Api["traces"]["ingestBatch"]>>().toEqualTypeOf<{ status: "accepted"; count: number } | Refused>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["from"]>().toEqualTypeOf<number>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["to"]>().toEqualTypeOf<number>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["traceId"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["serviceName"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["name"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["statusCode"]>().toEqualTypeOf<SpanStatusCode | undefined>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["hasError"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["minDurationMs"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["maxDurationMs"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["limit"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<FunctionArgs<Api["traces"]["query"]>["cursor"]>().toEqualTypeOf<string | undefined>();
 
     // What has no value yet is null where it crosses Convex: a monitor that never triggered or isn't muted, a last page.
     const monitorStatus = observability.resourceTypes.monitor.operations.status.returns;
@@ -405,6 +524,10 @@ describe("ObservabilityComponentApi and exported types", () => {
     expectTypeOf<FunctionReturnType<Api["logs"]["query"]>>().toEqualTypeOf<Infer<typeof listedLogs> | Refused>();
     expectTypeOf<Infer<typeof listedLogs>["entries"]>().toEqualTypeOf<Array<LogEntry>>();
     expect(listedLogs.fields.cursor.members.map(({ kind }) => kind)).toEqual(["string", "null"]);
+    const listedSpans = observability.resourceTypes.trace.operations.query.returns;
+    expectTypeOf<FunctionReturnType<Api["traces"]["query"]>>().toEqualTypeOf<Infer<typeof listedSpans> | Refused>();
+    expectTypeOf<Infer<typeof listedSpans>["spans"]>().toEqualTypeOf<Array<TraceSpan>>();
+    expect(listedSpans.fields.cursor.members.map(({ kind }) => kind)).toEqual(["string", "null"]);
 
     // A monitor always has a severity and says whether it is enabled, while the spec it is created from may leave both out.
     expect([monitorSpec.fields.severity.isOptional, monitorSpec.fields.enabled.isOptional]).toEqual(["optional", "optional"]);
@@ -415,6 +538,28 @@ describe("ObservabilityComponentApi and exported types", () => {
     // An ingested entry may leave its attributes out, while a queried one always has them.
     expect(logIngestEntry.fields.attributes.isOptional).toBe("optional");
     expectTypeOf<LogEntry["attributes"]>().toEqualTypeOf<Record<string, string>>();
+
+    // Ingested spans may omit optional parent/status/service/attributes/events; queried spans always normalize them.
+    expect([
+      traceSpanIngest.fields.parentSpanId.isOptional,
+      traceSpanIngest.fields.status.isOptional,
+      traceSpanIngest.fields.serviceName.isOptional,
+      traceSpanIngest.fields.attributes.isOptional,
+      traceSpanIngest.fields.events.isOptional,
+    ]).toEqual(["optional", "optional", "optional", "optional", "optional"]);
+    expect(spanEvent.fields.attributes.isOptional).toBe("optional");
+    expect(traceSpan.fields.parentSpanId.members.map(({ kind }) => kind)).toEqual(["string", "null"]);
+    expect(traceSpan.fields.serviceName.members.map(({ kind }) => kind)).toEqual(["string", "null"]);
+    expect([traceSpan.fields.status.isOptional, traceSpan.fields.attributes.isOptional, traceSpan.fields.events.isOptional]).toEqual([
+      "required",
+      "required",
+      "required",
+    ]);
+    expect(traceResource.fields.rootSpanName.members.map(({ kind }) => kind)).toEqual(["string", "null"]);
+    expect(traceResource.fields.serviceName.members.map(({ kind }) => kind)).toEqual(["string", "null"]);
+    expectTypeOf<TraceSpan["attributes"]>().toEqualTypeOf<Record<string, string>>();
+    expectTypeOf<TraceSpan["events"]>().toEqualTypeOf<Array<SpanEvent>>();
+    expectTypeOf<TraceSpan["status"]>().toEqualTypeOf<SpanStatus>();
 
     // Confirm all discriminated MonitorQuery branches are assignable.
     const queries: ReadonlyArray<MonitorQuery> = [
@@ -483,15 +628,56 @@ describe("ObservabilityComponentApi and exported types", () => {
     expect(samplePoint.value).toBe(42.5);
     expect(sampleMetricResource.kind).toBe("gauge");
     expect(sampleLogStream.stream).toBe("api");
+
+    const sampleEvent: SpanEvent = { name: "http.retry", timestamp: 1700000000500, attributes: { attempt: "2" } };
+    const sampleSpanIngest: TraceSpanIngest = {
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+      spanId: "00f067aa0ba902b7",
+      name: "POST /v1/publish",
+      kind: "client",
+      startTime: 1700000000000,
+      endTime: 1700000001000,
+      status: { code: "error", message: "HTTP 403" },
+      serviceName: "jive-connector-npm",
+      attributes: { "http.status_code": "403" },
+      events: [sampleEvent],
+    };
+    const sampleSpan: TraceSpan = {
+      traceId: sampleSpanIngest.traceId,
+      spanId: sampleSpanIngest.spanId,
+      parentSpanId: null,
+      name: sampleSpanIngest.name,
+      kind: sampleSpanIngest.kind,
+      startTime: sampleSpanIngest.startTime,
+      endTime: sampleSpanIngest.endTime,
+      status: { code: "error", message: "HTTP 403" },
+      serviceName: "jive-connector-npm",
+      attributes: { "http.status_code": "403" },
+      events: [sampleEvent],
+    };
+    const sampleTraceResource: TraceResource = {
+      id: "prod/4bf92f3577b34da6a3ce929d0e0e4736",
+      namespace: "prod",
+      trace: "4bf92f3577b34da6a3ce929d0e0e4736",
+      rootSpanName: "POST /v1/publish",
+      serviceName: "jive-connector-npm",
+      startTime: 1700000000000,
+      endTime: 1700000001000,
+      spanCount: 1,
+      status: "error",
+    };
+    expect(sampleSpan.status.code).toBe("error");
+    expect(sampleTraceResource.spanCount).toBe(1);
   });
 });
 
 describe("what a grant on an observability platform is checked against", () => {
-  const { metric, monitor, log, dashboard } = observability.resourceTypes;
+  const { metric, monitor, log, dashboard, trace } = observability.resourceTypes;
   const metricListedIn = placeListed(metric.listedIn);
   const monitorListedIn = placeListed(monitor.listedIn);
   const logListedIn = placeListed(log.listedIn);
   const dashboardListedIn = placeListed(dashboard.listedIn);
+  const traceListedIn = placeListed(trace.listedIn);
   const newMonitor: MonitorSpec = {
     namespace: "prod",
     name: "High error rate",
@@ -514,15 +700,18 @@ describe("what a grant on an observability platform is checked against", () => {
     expect(metricListedIn.readId({ namespace: value })).toEqual(Option.none());
     expect(logListedIn.readId({ namespace: value })).toEqual(Option.none());
     expect(dashboardListedIn.readId({ namespace: value })).toEqual(Option.none());
+    expect(traceListedIn.readId({ namespace: value })).toEqual(Option.none());
   });
 
-  test.each(UNSAFE_SINGLE_SEGMENTS)("a monitor's, dashboard's, or log stream's id is made of no part that is a $label", ({ value }) => {
+  test.each(UNSAFE_SINGLE_SEGMENTS)("a monitor's, dashboard's, log stream's, or trace's id is made of no part that is a $label", ({ value }) => {
     expect(monitorId.fromParts({ namespace: value, monitor: "errors" })).toEqual(Option.none());
     expect(monitorId.fromParts({ namespace: "prod", monitor: value })).toEqual(Option.none());
     expect(logStreamId.fromParts({ namespace: value, stream: "api" })).toEqual(Option.none());
     expect(logStreamId.fromParts({ namespace: "prod", stream: value })).toEqual(Option.none());
     expect(dashboardId.fromParts({ namespace: value, dashboard: "dash_1" })).toEqual(Option.none());
     expect(dashboardId.fromParts({ namespace: "prod", dashboard: value })).toEqual(Option.none());
+    expect(traceId.fromParts({ namespace: value, trace: "4bf92f3577b34da6a3ce929d0e0e4736" })).toEqual(Option.none());
+    expect(traceId.fromParts({ namespace: "prod", trace: value })).toEqual(Option.none());
   });
 
   test("a monitor or dashboard is created in, and every type is listed under, the namespace that was checked", () => {
@@ -530,7 +719,7 @@ describe("what a grant on an observability platform is checked against", () => {
     expect(monitor.createdIn.write({ ...newMonitor, namespace: "other" }, prod)).toEqual(newMonitor);
     expect(dashboard.createdIn.id).toBe(namespaceId);
     expect(dashboard.createdIn.write({ ...newDashboard, namespace: "other" }, prod)).toEqual(newDashboard);
-    for (const listedIn of [metricListedIn, monitorListedIn, logListedIn, dashboardListedIn]) {
+    for (const listedIn of [metricListedIn, monitorListedIn, logListedIn, dashboardListedIn, traceListedIn]) {
       expect(listedIn.id).toBe(namespaceId);
       expect(listedIn.write({ namespace: "other" }, prod)).toEqual({ namespace: "prod" });
     }
@@ -549,6 +738,9 @@ describe("what a grant on an observability platform is checked against", () => {
     expect(dashboard.id).toBe(dashboardId);
     expect(dashboard.permissions).toEqual(["read", "write"]);
     expect(dashboard.requires).toEqual({ create: "write", get: "read", list: "read", update: "write", remove: "write" });
+    expect(trace.id).toBe(traceId);
+    expect(trace.permissions).toEqual(["read", "ingest"]);
+    expect(trace.requires).toEqual({ create: "ingest", get: "read", list: "read", update: "ingest", remove: "ingest" });
   });
 
   test("every resource type declares non-empty permissionCapabilities covering all of its permissions", () => {
@@ -578,9 +770,13 @@ describe("what a grant on an observability platform is checked against", () => {
       read: ["Read dashboard layouts, variables, and query widgets", "List dashboards in a namespace"],
       write: ["Create dashboards in a namespace", "Update dashboard layouts, variables, and query widgets", "Delete dashboards"],
     });
+    expect(trace.permissionCapabilities).toEqual({
+      read: ["Read trace summaries and list traces in a namespace", "Search and query distributed trace spans in a namespace"],
+      ingest: ["Ingest batches of trace spans into a namespace", "Update and remove traces"],
+    });
   });
 
-  test("each operation needs its permission, and only a batch is decided on the namespace its metrics are made in", () => {
+  test("each operation needs its permission, and namespace-scoped batch/trace operations are decided on createdIn", () => {
     const asked = (operations: Readonly<Record<string, OperationDefinition>>) =>
       Object.entries(operations).map(([name, { requires, authorizeOn, idArguments }]) => ({ name, requires, authorizeOn, idArguments }));
     expect(asked(metric.operations)).toEqual([
@@ -596,6 +792,10 @@ describe("what a grant on an observability platform is checked against", () => {
     expect(asked(log.operations)).toEqual([
       { name: "ingest", requires: "ingest", authorizeOn: "resource", idArguments: [] },
       { name: "query", requires: "read", authorizeOn: "resource", idArguments: [] },
+    ]);
+    expect(asked(trace.operations)).toEqual([
+      { name: "ingestBatch", requires: "ingest", authorizeOn: "createdIn", idArguments: [] },
+      { name: "query", requires: "read", authorizeOn: "createdIn", idArguments: [] },
     ]);
   });
 });
