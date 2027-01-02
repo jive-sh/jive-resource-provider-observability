@@ -3,7 +3,7 @@
  * the `observability` resource provider definition, and the `ObservabilityComponentApi` connector contract.
  */
 
-export { dashboardId, logStreamId, metricId, monitorId, namespaceId } from "./internal/public/ids";
+export { dashboardId, logStreamId, metricId, monitorId, namespaceId, traceId } from "./internal/public/ids";
 
 export {
   dashboardAbsoluteTimeRange,
@@ -108,5 +108,24 @@ export {
   type LogSeverity,
   type LogStreamResource,
 } from "./internal/public/logs";
+
+export {
+  isOtlpSpanId,
+  isOtlpTraceId,
+  spanEvent,
+  spanKind,
+  spanStatus,
+  spanStatusCode,
+  traceResource,
+  traceSpan,
+  traceSpanIngest,
+  type SpanEvent,
+  type SpanKind,
+  type SpanStatus,
+  type SpanStatusCode,
+  type TraceResource,
+  type TraceSpan,
+  type TraceSpanIngest,
+} from "./internal/public/traces";
 
 export { observability, type ObservabilityComponentApi } from "./internal/public/observability";

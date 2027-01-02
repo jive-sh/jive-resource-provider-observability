@@ -3,8 +3,9 @@ import { dashboardResourceType } from "./dashboards";
 import { logResourceType } from "./logs";
 import { metricResourceType } from "./metrics";
 import { monitorResourceType } from "./monitors";
+import { traceResourceType } from "./traces";
 
-/** Resource provider definition for observability platforms (metrics, monitors, logs, and dashboards). */
+/** Resource provider definition for observability platforms (metrics, monitors, logs, dashboards, and traces). */
 export const observability = defineResourceProvider({
   kind: "observability",
   resourceTypes: {
@@ -12,6 +13,7 @@ export const observability = defineResourceProvider({
     monitor: monitorResourceType,
     log: logResourceType,
     dashboard: dashboardResourceType,
+    trace: traceResourceType,
   },
 });
 
