@@ -99,7 +99,7 @@ export const traceResourceType = defineResourceType({
   permissions: ["read", "ingest"],
   permissionCapabilities: {
     read: ["Read trace summaries and list traces in a namespace", "Search and query distributed trace spans in a namespace"],
-    ingest: ["Ingest batches of trace spans into a namespace", "Update and remove traces"],
+    ingest: ["Ingest batches of trace spans into a namespace", "Update and remove traces where the connector supports those actions"],
   },
   requires: {
     create: "ingest",
